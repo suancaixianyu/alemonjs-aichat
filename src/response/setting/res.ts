@@ -1,4 +1,4 @@
-import { availableTools } from "@src/api/aitools";
+﻿import { availableTools } from "@src/api/aitools";
 import redisClient from "@src/config";
 import { Text, useMessage, getConfigValue } from "alemonjs";
 import { log } from "console";
@@ -25,6 +25,7 @@ export default onResponse(selects, async (e, next) => {
     availableTools.exec({
       command: "echo hello world",
       userId: e.UserId,
+      groupId: e.guid || "private",
     });
 
     message.send(format(Text("测试消息")));
@@ -399,7 +400,7 @@ export default onResponse(selects, async (e, next) => {
   if (
     /(\/|#)(关闭|禁止|不可以|不允许|开启|可以|允许)(涩涩|色色)$/i.test(e.msg)
   ) {
-    if (!e.IsMaster || String(e.UserId) != "3501869534") {
+    if (!e.IsMaster) {
       return;
     }
     const match = e.msg.match(
@@ -524,6 +525,65 @@ export default onResponse(selects, async (e, next) => {
     );
   }
 
+  // 添加正则规则
+  if (/(\/|#)添加正则规则 (.+)$/i.test(e.msg)) {
+    const match = e.msg.match(/(\/|#)添加正则规则 (.+)$/i);
+    if (!match) {
+      message.send(
+        format(Text("格式错误，请按照 格式：/添加正则规则 <正则表达式> 进行添加")),
+      );
+      return;
+    }
+    const [, , rule] = match;
+    const success = await redisClient.addRegexRule(e.guid, rule.trim());
+    if (!success) {
+      message.send(format(Text("添加失败，规则已存在或正则表达式不合法！")));
+      return;
+    }
+    message.send(format(Text(`正则规则添加成功：${rule.trim()}`)));
+    return;
+  }
+
+  // 删除正则规则
+  if (/(\/|#)(删除|移除)正则规则 (.+)$/i.test(e.msg)) {
+    const match = e.msg.match(/(\/|#)(删除|移除)正则规则 (.+)$/i);
+    if (!match) {
+      message.send(
+        format(Text("格式错误，请按照 格式：/删除正则规则 <规则序号或内容> 进行删除")),
+      );
+      return;
+    }
+    const [, , , ruleOrIndex] = match;
+    const success = await redisClient.removeRegexRule(e.guid, ruleOrIndex.trim());
+    if (!success) {
+      message.send(format(Text("删除失败，未找到该规则！")));
+      return;
+    }
+    message.send(format(Text("正则规则删除成功！")));
+    return;
+  }
+
+  // 查看正则规则列表
+  if (/(\/|#)正则规则列表$/i.test(e.msg)) {
+    const rules = await redisClient.getRegexRules(e.guid);
+    if (rules.length === 0) {
+      message.send(format(Text("当前没有配置任何正则触发规则。")));
+      return;
+    }
+    const ruleList = rules
+      .map((rule, index) => `${index + 1}. ${rule}`)
+      .join("\n");
+    message.send(format(Text(`当前正则触发规则列表：\n${ruleList}`)));
+    return;
+  }
+
+  // 清空正则规则
+  if (/(\/|#)清空正则规则$/i.test(e.msg)) {
+    await redisClient.clearRegexRules(e.guid);
+    message.send(format(Text("已清空所有正则触发规则！")));
+    return;
+  }
+
   // 设置仅艾特触发
   if (/(\/|#)(开启|关闭)仅艾特触发$/i.test(e.msg)) {
     const match = e.msg.match(/(\/|#)(开启|关闭)仅艾特触发$/i);
@@ -558,7 +618,7 @@ export default onResponse(selects, async (e, next) => {
 
   // 控制工具提示开关
   if (/(\/|#)(开启|关闭)工具(调用)?提示$/i.test(e.msg)) {
-    if (!e.IsMaster || String(e.UserId) != "3501869534") {
+    if (!e.IsMaster) {
       return;
     }
     const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示$/i);
@@ -581,7 +641,7 @@ export default onResponse(selects, async (e, next) => {
 
   // 控制工具提示撤回开关
   if (/(\/|#)(开启|关闭)工具(调用)?提示撤回$/i.test(e.msg)) {
-    if (!e.IsMaster || String(e.UserId) != "3501869534") {
+    if (!e.IsMaster) {
       return;
     }
     const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示撤回$/i);
@@ -606,7 +666,7 @@ export default onResponse(selects, async (e, next) => {
 
   // 控制工具调用提示详情开关
   if (/(\/|#)(开启|关闭)工具(调用)?提示详情$/i.test(e.msg)) {
-    if (!e.IsMaster || String(e.UserId) != "3501869534") {
+    if (!e.IsMaster) {
       return;
     }
     const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示详情$/i);
@@ -631,7 +691,7 @@ export default onResponse(selects, async (e, next) => {
 
   // 控制工具开关
   if (/(\/|#)(开启|关闭)工具(.*)$/i.test(e.msg)) {
-    if (!e.IsMaster || String(e.UserId) != "3501869534") {
+    if (!e.IsMaster) {
       return;
     }
     const match = e.msg.match(/(\/|#)(开启|关闭)工具(.*)$/i);
@@ -660,5 +720,47 @@ export default onResponse(selects, async (e, next) => {
     );
     return;
   }
+
+  // 切换群容器
+  if (/(\/|#)切换群容器$/i.test(e.msg)) {
+    if (e.name === "private.message.create") {
+      message.send(format(Text("私聊中无法切换群容器，请在群聊中使用！")));
+      return;
+    }
+    const groupId = e.guid;
+    const config = await redisClient.switchToGroupContainer(groupId, e.UserId);
+    message.send(
+      format(Text(`已切换到群容器\n容器: ${config.containerName}\n镜像: ${config.image}`)),
+    );
+    return;
+  }
+
+  // 切换用户容器
+  if (/(\/|#)切换用户容器$/i.test(e.msg)) {
+    const groupId = e.name === "private.message.create" ? "private" : e.guid;
+    const config = await redisClient.switchToUserContainer(groupId, e.UserId);
+    message.send(
+      format(Text(`已切换到用户容器\n容器: ${config.containerName}\n镜像: ${config.image}`)),
+    );
+    return;
+  }
+
+  // 切换系统环境
+  if (/(\/|#)切换系统环境$/i.test(e.msg)) {
+    // 仅私聊可用
+    if (e.name !== "private.message.create") {
+      message.send(format(Text("切换系统环境仅在私聊中可用！")));
+      return;
+    }
+    // 仅超级管理员可用
+    if (!redisClient.isSuperAdmin(e.UserId)) {
+      message.send(format(Text("你没有权限切换到系统环境！")));
+      return;
+    }
+    await redisClient.switchToSystemEnv(e.UserId);
+    message.send(format(Text("已切换到系统环境，exec 指令将在宿主机上执行。")));
+    return;
+  }
+
   next();
 });
