@@ -26,11 +26,11 @@
     "update": "npm publish"
   },
   "devDependencies": {
-    "@alemonjs/bubble": "^2.1.10",
-    "@alemonjs/onebot": "2.1.14",
+    "@alemonjs/bubble": "^2.1.15",
+    "@alemonjs/onebot": "2.1.23",
     "@types/node": "^22.19.17",
     "@types/ws": "^8.18.2",
-    "alemonjs": "2.1.92",
+    "alemonjs": "2.1.127",
     "cssnano": "^7",
     "lvyjs": "^0.2.25",
     "pm2": "^5",
@@ -203,7 +203,7 @@
   },
   "dependencies": {
     "@ai-sdk/xai": "^3.0.60",
-    "@alemonjs/db": "^0.0.16",
+    "@alemonjs/db": "^0.0.21",
     "@aws-sdk/client-s3": "^3.975.0",
     "@aws-sdk/s3-request-presigner": "^3.975.0",
     "@google/genai": "3.6.1",
