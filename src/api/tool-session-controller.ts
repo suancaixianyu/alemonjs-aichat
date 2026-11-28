@@ -10,6 +10,7 @@ import {
   hasToolMessageAttachments,
 } from "@src/api/tool-message-content";
 import { requestRapiCompletion } from "@src/response/zreply/rapi";
+import { requestGeminiCompletion } from "./gemini";
 import { buildUserPermissionPrompt } from "@src/api/user-permission";
 import { GROUP_FULL_ACCESS_BOUNDARY, hasGroupFullAccess, isOwnerOnlyOperation } from "@src/api/group-full-access";
 import {
@@ -219,15 +220,18 @@ const reviewPermissionWithCurrentAI = async (
     if (!config.host?.trim() || !config.key?.trim() || !config.model?.trim()) {
       return "reject";
     }
-    const client = new OpenAI({
-      baseURL: config.host,
-      apiKey: config.key,
-      timeout: 120000,
-      fetch: getOpenAIProxyFetch(
-        getAiChatConfigValue().httpProxy,
-        await redisClient.isToolProxyEnabled(config),
-      ),
-    });
+    const useToolProxy = await redisClient.isToolProxyEnabled(config);
+    const client = config.provider === "gemini"
+      ? null
+      : new OpenAI({
+          baseURL: config.host,
+          apiKey: config.key,
+          timeout: 120000,
+          fetch: getOpenAIProxyFetch(
+            getAiChatConfigValue().httpProxy,
+            useToolProxy,
+          ),
+        });
     const params = {
       model: config.model,
       temperature: 0,
@@ -249,13 +253,22 @@ const reviewPermissionWithCurrentAI = async (
       ],
     };
     const completion =
-      config.apiMode === "rapi"
-        ? await requestRapiCompletion({
-            client,
+      config.provider === "gemini"
+        ? await requestGeminiCompletion({
+            config,
             params,
             signal: new AbortController().signal,
+            stream: false,
+            httpProxy: getAiChatConfigValue().httpProxy,
+            useProxy: useToolProxy,
           })
-        : await client.chat.completions.create(params as any);
+        : config.apiMode === "rapi"
+          ? await requestRapiCompletion({
+              client: client as OpenAI,
+              params,
+              signal: new AbortController().signal,
+            })
+          : await (client as OpenAI).chat.completions.create(params as any);
     const parsed = extractReviewJSON(
       String(completion?.choices?.[0]?.message?.content || ""),
     );

@@ -4,10 +4,12 @@ import { useMessage } from "@src/utils/command-message";
 import { fetchProviderModels } from "@src/api/fetch-models";
 import { getAiChatConfigValue } from "@src/config/app";
 import { getLockedAIMessage } from "@src/api/ai-lock";
+import { AI_PROVIDERS, type AIProvider } from "@src/types";
+import { DEFAULT_GEMINI_HOST } from "@src/api/gemini";
 
 const selects = onSelects(["message.create", "private.message.create"]);
 
-type Provider = "deepseek" | "openai" | "grok" | "other";
+type Provider = AIProvider;
 
 type AddAISession = {
   stage: "provider" | "key" | "host" | "manual-model" | "model" | "alias";
@@ -25,7 +27,7 @@ type ProviderConfig = {
 };
 
 const SESSION_TTL_SECONDS = 10 * 60;
-const PROVIDER_ORDER: Provider[] = ["deepseek", "openai", "grok", "other"];
+const PROVIDER_ORDER: Provider[] = [...AI_PROVIDERS];
 const PROVIDERS: Record<Provider, ProviderConfig> = {
   deepseek: {
     name: "DeepSeek",
@@ -42,6 +44,11 @@ const PROVIDERS: Record<Provider, ProviderConfig> = {
     host: "https://api.x.ai/v1",
     modelsPath: "/language-models",
   },
+  gemini: {
+    name: "Gemini",
+    host: DEFAULT_GEMINI_HOST,
+    modelsPath: "/v1beta/models",
+  },
   other: {
     name: "其他",
     host: "",
@@ -54,7 +61,8 @@ const providerMenu = [
   "1. DeepSeek",
   "2. OpenAI",
   "3. Grok",
-  "4. 其他",
+  "4. Gemini",
+  "5. 其他",
   "",
   "请回复厂商前的序号，发送“取消”可终止添加。",
 ].join("\n");
@@ -85,13 +93,22 @@ const writeSession = async (key: string, session: AddAISession) => {
   );
 };
 
+const normalizeHttpHost = (value: string): string => {
+  const host = new URL(value);
+  if (host.protocol !== "http:" && host.protocol !== "https:") {
+    throw new Error("invalid protocol");
+  }
+  return host.toString().replace(/\/+$/, "");
+};
+
 const fetchModels = async (
   provider: Provider,
   key: string,
+  host?: string,
 ): Promise<string[]> => {
   const config = PROVIDERS[provider];
   return fetchProviderModels({
-    host: config.host,
+    host: host || config.host,
     modelsPath: config.modelsPath,
     key,
     provider,
@@ -156,6 +173,21 @@ export const handleAddAIMessage = async (e: any): Promise<boolean> => {
       await message.send(format(Text("API Key 不能为空，请重新填写。")));
       return true;
     }
+    if (session.provider === "gemini") {
+      await writeSession(sessionKey, {
+        stage: "host",
+        provider: "gemini",
+        key: text,
+      });
+      await message.send(
+        format(
+          Text(
+            `请输入 Gemini 服务器地址，直接回复“默认”使用 ${DEFAULT_GEMINI_HOST}。`,
+          ),
+        ),
+      );
+      return true;
+    }
     if (session.provider === "other") {
       await writeSession(sessionKey, {
         stage: "host",
@@ -195,13 +227,18 @@ export const handleAddAIMessage = async (e: any): Promise<boolean> => {
     return true;
   }
 
-  if (session.stage === "host" && session.provider === "other" && session.key) {
-    let host: URL;
+  if (
+    session.stage === "host" &&
+    (session.provider === "other" || session.provider === "gemini") &&
+    session.key
+  ) {
+    const hostInput =
+      session.provider === "gemini" && (!text || text === "默认")
+        ? DEFAULT_GEMINI_HOST
+        : text;
+    let host: string;
     try {
-      host = new URL(text);
-      if (host.protocol !== "http:" && host.protocol !== "https:") {
-        throw new Error("invalid protocol");
-      }
+      host = normalizeHttpHost(hostInput);
     } catch {
       await writeSession(sessionKey, session);
       await message.send(
@@ -211,16 +248,46 @@ export const handleAddAIMessage = async (e: any): Promise<boolean> => {
       );
       return true;
     }
-    await writeSession(sessionKey, {
-      stage: "manual-model",
-      provider: "other",
-      key: session.key,
-      host: host.toString().replace(/\/$/, ""),
-    });
-    await message.send(format(Text("请输入模型名称。")));
+
+    if (session.provider === "other") {
+      await writeSession(sessionKey, {
+        stage: "manual-model",
+        provider: "other",
+        key: session.key,
+        host,
+      });
+      await message.send(format(Text("请输入模型名称。")));
+      return true;
+    }
+
+    try {
+      const models = await fetchModels("gemini", session.key, host);
+      if (models.length === 0) throw new Error("empty model list");
+      await writeSession(sessionKey, {
+        stage: "model",
+        provider: "gemini",
+        key: session.key,
+        host,
+        models,
+      });
+      await message.send(format(Text(formatModelMenu("gemini", models))));
+    } catch {
+      await writeSession(sessionKey, {
+        stage: "host",
+        provider: "gemini",
+        key: session.key,
+        host,
+      });
+      await message.send(
+        format(
+          Text(
+            "无法获取 Gemini 模型列表。请检查 API Key 或服务器地址后重新发送地址；回复“默认”使用官方地址。",
+          ),
+        ),
+      );
+    }
     return true;
   }
-
   if (
     session.stage === "manual-model" &&
     session.provider === "other" &&
@@ -267,7 +334,7 @@ export const handleAddAIMessage = async (e: any): Promise<boolean> => {
       stage: "alias",
       provider: session.provider,
       key: session.key,
-      host: PROVIDERS[session.provider].host,
+      host: session.host || PROVIDERS[session.provider].host,
       model,
     });
     await message.send(

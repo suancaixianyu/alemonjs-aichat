@@ -10,6 +10,7 @@ import { renderComponentIsHtmlToBuffer } from "jsxp";
 import OpenAi from "openai";
 import { getOpenAIProxyFetch } from "../../api/openaiProxy";
 import { getAiChatConfigValue } from "@src/config/app";
+import { requestGeminiCompletion } from "@src/api/gemini";
 export const selects = onSelects(["message.create", "private.message.create"]);
 
 const parseArchiveSummary = (content: string) => {
@@ -34,18 +35,9 @@ const archiveCurrentConversation = async (
 
   if (aiConfig?.model) {
     try {
-      const openai = new OpenAi({
-        baseURL: aiConfig.host,
-        apiKey: aiConfig.key,
-        timeout: 300000,
-        fetch: getOpenAIProxyFetch(
-          getAiChatConfigValue().httpProxy,
-          redisClient.isAIProxyEnabled(aiConfig),
-        ),
-      });
       const summaryPrompt =
         "请总结一下我们之前的聊天内容。请严格按以下格式输出：\n摘要:<一句到两句的简短总结>\n详细信息:<尽可能完整的要点整理，方便之后继续对话>";
-      const response = await openai.chat.completions.create({
+      const params = {
         model: aiConfig.model,
         messages: [
           ...history,
@@ -55,7 +47,26 @@ const archiveCurrentConversation = async (
           },
         ],
         stream: false,
-      });
+      };
+      const response =
+        aiConfig.provider === "gemini"
+          ? await requestGeminiCompletion({
+              config: aiConfig,
+              params,
+              signal: new AbortController().signal,
+              stream: false,
+              httpProxy: getAiChatConfigValue().httpProxy,
+              useProxy: redisClient.isAIProxyEnabled(aiConfig),
+            })
+          : await new OpenAi({
+              baseURL: aiConfig.host,
+              apiKey: aiConfig.key,
+              timeout: 300000,
+              fetch: getOpenAIProxyFetch(
+                getAiChatConfigValue().httpProxy,
+                redisClient.isAIProxyEnabled(aiConfig),
+              ),
+            }).chat.completions.create(params);
       const content = response.choices[0].message.content || "";
       const { summary, detail } = parseArchiveSummary(content);
       return await redisClient.archiveAIChatHistory(guid, {

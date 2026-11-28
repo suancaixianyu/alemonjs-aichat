@@ -24,8 +24,12 @@ export interface AIChatConfig {
   };
 }
 
+export const AI_PROVIDERS = ["deepseek", "openai", "grok", "gemini", "other"] as const;
+
+export type AIProvider = (typeof AI_PROVIDERS)[number];
+
 export interface AIConfig {
-  provider?: "deepseek" | "openai" | "grok" | "other";
+  provider?: AIProvider;
   apiMode?: "capi" | "rapi";
   /** 面向用户展示的配置别名；内部仍通过 provider/name 标识配置。 */
   alias?: string;

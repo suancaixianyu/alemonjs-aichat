@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getConfigValue } from "alemonjs";
-import { AIConfig } from "./types";
+import { AI_PROVIDERS, type AIConfig } from "./types";
 import { redis } from "./redis";
 import {
   getAIToolLoopCurrentTool as readAIToolLoopCurrentTool,
@@ -121,7 +121,7 @@ const ARCHIVED_CHAT_RECORD_MAX_STORE_BYTES = 128 * 1024;
 const ARCHIVED_CHAT_RECORD_MAX_PARSE_BYTES = 1024 * 1024;
 
 export type AIContextStatsInput = {
-  mode: "capi" | "rapi";
+  mode: "capi" | "rapi" | "gemini";
   model: string;
   contextMessageCount: number;
   contextCharLength: number;
@@ -1029,12 +1029,7 @@ class db {
         AIConfig["provider"]
       >;
       const name = currentAI.slice(separatorIndex + 1);
-      const providers: NonNullable<AIConfig["provider"]>[] = [
-        "deepseek",
-        "openai",
-        "grok",
-        "other",
-      ];
+      const providers = AI_PROVIDERS;
       if (providers.includes(provider) && name) {
         const savedConfig = await this.getAIListConfig(currentAI);
         if (savedConfig) {
@@ -1414,12 +1409,7 @@ class db {
         AIConfig["provider"]
       >;
       const name = currentAI.slice(separatorIndex + 1);
-      const providers: NonNullable<AIConfig["provider"]>[] = [
-        "deepseek",
-        "openai",
-        "grok",
-        "other",
-      ];
+      const providers = AI_PROVIDERS;
       if (providers.includes(provider) && name) {
         const savedConfig = await this.getAIListConfig(currentAI);
         if (savedConfig) {
@@ -1455,12 +1445,7 @@ class db {
         AIConfig["provider"]
       >;
       const name = currentAI.slice(separatorIndex + 1);
-      const providers: NonNullable<AIConfig["provider"]>[] = [
-        "deepseek",
-        "openai",
-        "grok",
-        "other",
-      ];
+      const providers = AI_PROVIDERS;
       if (providers.includes(provider) && name) {
         const savedConfig = await this.getAIListConfig(currentAI);
         if (savedConfig) {
@@ -1510,12 +1495,7 @@ class db {
         AIConfig["provider"]
       >;
       const name = currentAI.slice(separatorIndex + 1);
-      const providers: NonNullable<AIConfig["provider"]>[] = [
-        "deepseek",
-        "openai",
-        "grok",
-        "other",
-      ];
+      const providers = AI_PROVIDERS;
       if (providers.includes(provider) && name) {
         const savedConfig = await this.getAIListConfig(currentAI);
         if (savedConfig) {

@@ -49,12 +49,20 @@ export type NativeProvider =
   | "qwen"
   | "doubao"
   | "grok"
+  | "gemini"
   | "unknown";
 
 export const detectNativeProvider = (config: AIConfig): NativeProvider => {
   const model = String(config.model || "").toLowerCase();
   const host = String(config.host || "").toLowerCase();
   // 内置工具由实际 API 平台提供，因此主机特征优先于模型名称。
+  if (
+    config.provider === "gemini" ||
+    host.includes("generativelanguage.googleapis.com") ||
+    model.startsWith("gemini-")
+  ) {
+    return "gemini";
+  }
   if (host.includes("dashscope") || host.includes("aliyuncs.com")) {
     return "qwen";
   }
@@ -101,6 +109,8 @@ export const getSupportedBuiltinTools = (
       return config.apiMode === "rapi"
         ? ["web_search", "web_extractor"]
         : ["web_search"];
+    case "gemini":
+      return ["web_search"];
     case "grok":
       return config.apiMode === "rapi"
         ? ["web_search", "x_search"]
@@ -124,6 +134,17 @@ export const getProviderBuiltinToolParams = (config: AIConfig) => {
   // Qwen 的网页提取依赖网页搜索；关闭搜索时同时视为不可用。
   if (!enabled.includes("web_search")) {
     enabled = enabled.filter((tool) => tool !== "web_extractor");
+  }
+
+  if (provider === "gemini") {
+    return {
+      provider,
+      supported,
+      enabled,
+      rapiTools: enabled.map((tool) => ({ type: tool })),
+      include: [],
+      capiParams: {},
+    };
   }
 
   if (config.apiMode === "rapi") {

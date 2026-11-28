@@ -1,5 +1,5 @@
 import redisClient from "@src/config";
-import type { AIConfig } from "@src/types";
+import { AI_PROVIDERS, type AIConfig } from "@src/types";
 import { Text } from "alemonjs";
 import { useMessage } from "@src/utils/command-message";
 import { toolSessionController } from "@src/api/tool-session-controller";
@@ -16,11 +16,12 @@ type SwitchAISession = {
 };
 
 const SESSION_TTL_SECONDS = 10 * 60;
-const PROVIDER_ORDER: Provider[] = ["deepseek", "openai", "grok", "other"];
+const PROVIDER_ORDER: Provider[] = [...AI_PROVIDERS];
 const PROVIDER_LABELS: Record<Provider, string> = {
   deepseek: "DeepSeek",
   openai: "OpenAI",
   grok: "Grok",
+  gemini: "Gemini",
   other: "其他",
 };
 
@@ -29,7 +30,8 @@ const providerMenu = [
   "1. DeepSeek",
   "2. OpenAI",
   "3. Grok",
-  "4. 其他",
+  "4. Gemini",
+  "5. 其他",
   "",
   "请回复厂商前的序号，发送“取消”可终止切换。",
 ].join("\n");
@@ -138,7 +140,7 @@ const switchToModel = async (e: any, identifier: string) => {
     format(
       Text(`已切换到 AI ${identifier}。`),
       Text(`\n模型：${ai.model}`),
-      Text(`\n接口：${ai.apiMode === "rapi" ? "RAPI" : "CAPI"}`),
+      Text(`\n接口：${ai.provider === "gemini" ? "Gemini Interactions" : ai.apiMode === "rapi" ? "RAPI" : "CAPI"}`),
     ),
   );
   return true;

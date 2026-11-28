@@ -16,6 +16,7 @@
     "test:tool-search": "npm run build && node --experimental-test-module-mocks --test --test-force-exit tests/tool-search.test.mjs",
     "test:codex": "npm run build && node --experimental-test-module-mocks --test tests/codex.test.mjs tests/codex-sessions.test.mjs",
     "test:context": "npm run build && node --experimental-test-module-mocks --test tests/chat-context.test.mjs",
+    "test:gemini": "npm run build && node --experimental-test-module-mocks --test tests/gemini.test.mjs tests/gemini-add-ai.test.mjs",
     "review": "npx alemonc start",
     "view": "npx lvy dev --view",
     "img": "tsx watch --import lvyjs/register app.ts --jsxp",
@@ -70,7 +71,7 @@
             "type": "string"
           },
           {
-            "description": "接口地址, 仅支持Completions API",
+            "description": "接口地址，支持 OpenAI 兼容 Completions/Responses 与 Gemini Interactions API",
             "name": "host",
             "required": true,
             "type": "string"
@@ -205,6 +206,7 @@
     "@alemonjs/db": "^0.0.16",
     "@aws-sdk/client-s3": "^3.975.0",
     "@aws-sdk/s3-request-presigner": "^3.975.0",
+    "@google/genai": "3.6.1",
     "ai": "^6.0.105",
     "exceljs": "4.4.0",
     "https-proxy-agent": "^7.0.6",

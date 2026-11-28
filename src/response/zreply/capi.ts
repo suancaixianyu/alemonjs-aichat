@@ -39,6 +39,7 @@ import { executeAlemonCommand } from "@src/routes/commands";
 import { parseAIReply, removeThinkContent, sendAIReplyToOutput } from "./tools";
 import { shouldSuppressFollowupReply } from "./followup-reply";
 import { requestRapiCompletion } from "./rapi";
+import { requestGeminiCompletion } from "@src/api/gemini";
 import {
   createToolMarkupStreamFilter,
   recoverCompletionTextToolCalls,
@@ -64,6 +65,10 @@ const AUTO_SUMMARY_DETAIL_MAX_LENGTH = 2000;
 
 const applyProviderBuiltinTools = (params: any, cfg: any) => {
   const native = getProviderBuiltinToolParams(cfg.config);
+  if (cfg.config.provider === "gemini") {
+    params.builtinTools = native.rapiTools;
+    return params;
+  }
   if (cfg.config.apiMode === "rapi") {
     params.builtinTools = native.rapiTools;
     params.builtinIncludes = native.include;
@@ -399,7 +404,7 @@ const recordCapiContextStats = async (
   model: string,
   messages: any[],
   completion: any,
-  mode: "capi" | "rapi" = "capi",
+  mode: "capi" | "rapi" | "gemini" = "capi",
 ) => {
   const usage = completion?.usage;
   const promptTokens = getNumber(usage?.prompt_tokens ?? usage?.input_tokens);
@@ -500,15 +505,20 @@ export const CApiReply = async (
   let progressStatus: "completed" | "failed" | "interrupted" = "completed";
 
   try {
-    const openai = new OpenAi({
-      baseURL: cfg.config.host,
-      apiKey: cfg.config.key,
-      timeout: 300000,
-      fetch: getOpenAIProxyFetch(
-        getAiChatConfigValue().httpProxy,
-        redisClient.isAIProxyEnabled(cfg.config),
-      ),
-    });
+    let openaiClient: OpenAi | null = null;
+    const getOpenAIClient = () => {
+      if (openaiClient) return openaiClient;
+      openaiClient = new OpenAi({
+        baseURL: cfg.config.host,
+        apiKey: cfg.config.key,
+        timeout: 300000,
+        fetch: getOpenAIProxyFetch(
+          getAiChatConfigValue().httpProxy,
+          redisClient.isAIProxyEnabled(cfg.config),
+        ),
+      });
+      return openaiClient;
+    };
     const shouldStreamToOutput =
       typeof outputMessage?.streamTextDelta === "function";
 
@@ -538,6 +548,34 @@ export const CApiReply = async (
       requestMessages: any[],
     ) => {
       throwIfAITurnAborted(aiTurn.signal);
+      if (cfg.config.provider === "gemini") {
+        const geminiStreamFilter = shouldStreamToOutput
+          ? createToolMarkupStreamFilter((text) =>
+              outputMessage.streamTextDelta(text),
+            )
+          : null;
+        const completion = await requestGeminiCompletion({
+          config: cfg.config,
+          params,
+          signal: aiTurn.signal,
+          stream: shouldStreamToOutput,
+          onTextDelta: geminiStreamFilter
+            ? (text) => geminiStreamFilter.push(text)
+            : undefined,
+          httpProxy: getAiChatConfigValue().httpProxy,
+          useProxy: redisClient.isAIProxyEnabled(cfg.config),
+        });
+        await geminiStreamFilter?.flush();
+        throwIfAITurnAborted(aiTurn.signal);
+        await recordCapiContextStats(
+          e.guid,
+          cfg.config.model,
+          requestMessages,
+          completion,
+          "gemini",
+        );
+        return completion as any;
+      }
       if (cfg.config.apiMode === "rapi") {
         const rapiStreamFilter = shouldStreamToOutput
           ? createToolMarkupStreamFilter((text) =>
@@ -545,7 +583,7 @@ export const CApiReply = async (
             )
           : null;
         const completion = await requestRapiCompletion({
-          client: openai,
+          client: getOpenAIClient(),
           params,
           signal: aiTurn.signal,
           onTextDelta: rapiStreamFilter
@@ -564,7 +602,7 @@ export const CApiReply = async (
         return completion as any;
       }
       if (!shouldStreamToOutput) {
-        const completion = await openai.chat.completions.create(
+        const completion = await getOpenAIClient().chat.completions.create(
           { ...params, messages: stripRapiMetadata(params.messages || []) },
           {
             signal: aiTurn.signal,
@@ -585,7 +623,7 @@ export const CApiReply = async (
         messages: stripRapiMetadata(params.messages || []),
         stream: true,
       };
-      const stream = (await openai.chat.completions.create(streamParams, {
+      const stream = (await getOpenAIClient().chat.completions.create(streamParams, {
         signal: aiTurn.signal,
       })) as any;
       let content = "";

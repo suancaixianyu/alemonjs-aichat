@@ -14,6 +14,7 @@ import redisClient from "@src/config";
 import { imageReview } from "@src/api/review";
 import { uploadImageToR2 } from "@src/s3";
 import { getAiChatConfigValue } from "@src/config/app";
+import { requestGeminiCompletion } from "@src/api/gemini";
 
 export const selects = onSelects(["message.create", "private.message.create"]);
 // inline regex will be used directly in condition checks
@@ -217,17 +218,8 @@ export default onResponse(selects, async (e) => {
     if (promptOptimization === "1" && aiConfig) {
       message.send(format(Text("正在优化提示词喵~")));
       try {
-        const openai = new OpenAi({
-          baseURL: aiConfig.host,
-          apiKey: aiConfig.key,
-          timeout: 300000,
-          fetch: getOpenAIProxyFetch(
-            configValue.httpProxy,
-            await redisClient.isToolProxyEnabled(aiConfig),
-          ),
-        });
-
-        const response = await openai.chat.completions.create({
+        const useToolProxy = await redisClient.isToolProxyEnabled(aiConfig);
+        const params = {
           model: aiConfig.model,
           messages: [
             {
@@ -237,7 +229,26 @@ export default onResponse(selects, async (e) => {
             },
             { role: "user", content },
           ],
-        });
+        };
+        const response =
+          aiConfig.provider === "gemini"
+            ? await requestGeminiCompletion({
+                config: aiConfig,
+                params,
+                signal: new AbortController().signal,
+                stream: false,
+                httpProxy: configValue.httpProxy,
+                useProxy: useToolProxy,
+              })
+            : await new OpenAi({
+                baseURL: aiConfig.host,
+                apiKey: aiConfig.key,
+                timeout: 300000,
+                fetch: getOpenAIProxyFetch(
+                  configValue.httpProxy,
+                  useToolProxy,
+                ),
+              }).chat.completions.create(params);
 
         const optimizedPrompt = response.choices[0].message?.content?.trim();
         if (optimizedPrompt) {

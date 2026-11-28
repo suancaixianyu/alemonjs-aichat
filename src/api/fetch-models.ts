@@ -1,4 +1,5 @@
 import { getOpenAIProxyFetch } from "./openaiProxy";
+import { resolveGeminiModelsUrl } from "./gemini";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_DISPLAY_LIMIT = 40;
@@ -67,16 +68,20 @@ export type FetchProviderModelsOptions = {
 };
 
 /**
- * 向 OpenAI 兼容 /models（或厂商 modelsPath）拉取模型 id 列表。
+ * 向 OpenAI 兼容 /models、Gemini /models 或厂商 modelsPath 拉取模型 id 列表。
  * 失败抛错；空列表返回 []。
  */
 export const fetchProviderModels = async (
   options: FetchProviderModelsOptions,
 ): Promise<string[]> => {
-  const url = resolveModelsUrl(options.host, {
-    provider: options.provider,
-    modelsPath: options.modelsPath,
-  });
+  const provider = String(options.provider || "").toLowerCase();
+  const url =
+    provider === "gemini"
+      ? resolveGeminiModelsUrl(options.host)
+      : resolveModelsUrl(options.host, {
+          provider: options.provider,
+          modelsPath: options.modelsPath,
+        });
   const key = String(options.key || "").trim();
   if (!url || !key) {
     throw new Error("missing host or key");
@@ -91,7 +96,10 @@ export const fetchProviderModels = async (
       getOpenAIProxyFetch(options.httpProxy, options.useProxy === true) ||
       fetch;
     const response = await requestFetch(url, {
-      headers: { Authorization: `Bearer ${key}` },
+      headers:
+        provider === "gemini"
+          ? { "x-goog-api-key": key }
+          : { Authorization: `Bearer ${key}` },
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -99,12 +107,22 @@ export const fetchProviderModels = async (
     }
     const body = (await response.json()) as {
       data?: Array<{ id?: unknown }>;
-      models?: Array<{ id?: unknown }>;
+      models?: Array<{ id?: unknown; name?: unknown }>;
     };
-    const provider = String(options.provider || "").toLowerCase();
-    const source = provider === "grok" ? body.models : body.data;
+    const source =
+      provider === "grok" || provider === "gemini" ? body.models : body.data;
     const models = (Array.isArray(source) ? source : [])
-      .map((item) => (typeof item?.id === "string" ? item.id.trim() : ""))
+      .map((item) => {
+        const raw =
+          provider === "gemini" && typeof item?.name === "string"
+            ? item.name
+            : typeof item?.id === "string"
+              ? item.id
+              : "";
+        return provider === "gemini"
+          ? raw.trim().replace(/^models\//, "")
+          : raw.trim();
+      })
       .filter(Boolean)
       .filter((model) => provider !== "openai" || isOpenAIChatModel(model));
     return [...new Set(models)].sort((a, b) => a.localeCompare(b));

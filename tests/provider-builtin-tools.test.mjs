@@ -56,6 +56,21 @@ test("按 API 平台识别厂商，Qwen CAPI 注入 enable_search", () => {
   );
 });
 
+test("Gemini 固定使用 Google Search 内置工具", () => {
+  const config = {
+    ...base,
+    provider: "gemini",
+    host: "https://generativelanguage.googleapis.com",
+    model: "gemini-4-hydrogen",
+    apiMode: "capi",
+  };
+  assert.equal(detectNativeProvider(config), "gemini");
+  assert.deepEqual(getProviderBuiltinToolParams(config).rapiTools, [
+    { type: "web_search" },
+  ]);
+  assert.equal(shouldDisableLocalSearchTool(config), true);
+});
+
 test("RAPI 合并本地函数和厂商工具并请求搜索来源", () => {
   const request = buildRapiRequest({
     model: "gpt-5",

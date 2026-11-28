@@ -115,7 +115,10 @@ mock.module(new URL("../lib/config/app.js", import.meta.url).href, {
   },
 });
 mock.module(new URL("../lib/api/ai-lock.js", import.meta.url).href, {
-  namedExports: { getLockedAIMessage: () => "locked" },
+  namedExports: {
+    getLockedAIMessage: () => "locked",
+    resolveAISelection: (input) => ({ ok: true, names: [String(input)] }),
+  },
 });
 mock.module(new URL("../lib/utils/command-message.js", import.meta.url).href, {
   namedExports: {

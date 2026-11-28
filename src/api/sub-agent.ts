@@ -7,6 +7,7 @@ import { getOpenAIProxyFetch } from "./openaiProxy";
 import { PROCESS_INSTANCE_ID } from "./runtime-instance";
 import { buildUserPermissionPrompt } from "./user-permission";
 import { requestRapiCompletion } from "@src/response/zreply/rapi";
+import { requestGeminiCompletion } from "./gemini";
 import { createOriginOutput, createSubAgentDelivery, type DirectTarget } from "./sub-agent-delivery";
 import { bindOwnerPrivateToolCall } from "./owner-private";
 import { createSubAgentProgress, type SubAgentProgressEvent } from "./sub-agent-progress";
@@ -414,15 +415,18 @@ const runSubAgentLoop = async (
       toolDefs.push(tool);
     }
 
-    const openai = new OpenAI({
-      baseURL: aiConfig.host,
-      apiKey: aiConfig.key,
-      timeout: 300000,
-      fetch: getOpenAIProxyFetch(
-        getAiChatConfigValue().httpProxy,
-        await redisClient.isToolProxyEnabled(aiConfig),
-      ),
-    });
+    const useToolProxy = await redisClient.isToolProxyEnabled(aiConfig);
+    const openai = aiConfig.provider === "gemini"
+      ? null
+      : new OpenAI({
+          baseURL: aiConfig.host,
+          apiKey: aiConfig.key,
+          timeout: 300000,
+          fetch: getOpenAIProxyFetch(
+            getAiChatConfigValue().httpProxy,
+            useToolProxy,
+          ),
+        });
 
     const messages: any[] = [
       { role: "system", content: await buildSubAgentSystemPrompt(ctx) },
@@ -450,15 +454,24 @@ const runSubAgentLoop = async (
         params.tool_choice = "auto";
       }
       const completion =
-        aiConfig.apiMode === "rapi"
-          ? await requestRapiCompletion({
-              client: openai,
+        aiConfig.provider === "gemini"
+          ? await requestGeminiCompletion({
+              config: aiConfig,
               params,
               signal: signal ?? new AbortController().signal,
+              stream: false,
+              httpProxy: getAiChatConfigValue().httpProxy,
+              useProxy: useToolProxy,
             })
-          : await openai.chat.completions.create(params, {
-              signal: signal as any,
-            });
+          : aiConfig.apiMode === "rapi"
+            ? await requestRapiCompletion({
+                client: openai as OpenAI,
+                params,
+                signal: signal ?? new AbortController().signal,
+              })
+            : await (openai as OpenAI).chat.completions.create(params, {
+                signal: signal as any,
+              });
 
       const choice = (completion as any)?.choices?.[0]?.message;
       if (!choice) {
@@ -474,6 +487,7 @@ const runSubAgentLoop = async (
         assistantMessage.tool_calls = choice.tool_calls;
       }
       if (Array.isArray(choice._rapiOutput)) assistantMessage._rapiOutput = choice._rapiOutput;
+      if (Array.isArray(choice._geminiOutput)) assistantMessage._geminiOutput = choice._geminiOutput;
       messages.push(assistantMessage);
 
       if (!assistantMessage.tool_calls) {

@@ -67,7 +67,7 @@ export const listDeepThoughtEffortsText = (): string =>
 export const getDeepThoughtReasoning = (cfg: {
   deepThoughtEffort?: string;
   deepThoughtSwitch?: string;
-  config?: { model?: string; apiMode?: string };
+  config?: { model?: string; apiMode?: string; provider?: string };
 }) => {
   const model = String(cfg?.config?.model || "").toLowerCase();
   const effort = resolveDeepThoughtEffort({
@@ -80,6 +80,16 @@ export const getDeepThoughtReasoning = (cfg: {
     model.startsWith("gpt-5") ||
     model.startsWith("gpt-6") ||
     /^o\d/.test(model);
+
+  if (cfg?.config?.provider === "gemini") {
+    // Gemini Interactions 使用 thinking_level；关闭深度思考时降到 minimal。
+    const geminiEffort = enabled
+      ? effort === "max"
+        ? "xhigh"
+        : effort
+      : "minimal";
+    return { thinking_level: geminiEffort };
+  }
 
   if (apiMode === "rapi") {
     // 火山方舟 Responses API 使用自己的 thinking 开关。
