@@ -1,0 +1,18 @@
+node_modules/
+__pycache__/
+node_modules
+/data
+/public
+/logs
+/lib
+/log
+/packages
+*.logs
+*.log
+yarn.lock
+alemon.config.yaml
+._*
+.DS_Store
+/alemonjs-SKILL
+.idea/
+# runtime: data/ds-tts/{cache,browser,config.json,out}（已被 /data 覆盖）
