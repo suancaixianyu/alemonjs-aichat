@@ -183,7 +183,7 @@ CLI 的多轮执行依据 [OpenAI 官方的会话续接说明](https://learn.cha
 
 ## 4.使用
 
-需要先使用`#添加ai`,配置一个ai后才能使用对话功能,本项目仅支持`Chat Completions API`, 因此在填写主机地址时可能需要加上`/v1`,请根据供应商文档适当添加
+需要先使用 `#添加ai` 配置一个 AI 后才能使用对话功能。OpenAI 兼容配置支持 Chat Completions / Responses API，主机地址可能需要按供应商文档添加 `/v1`；Gemini 使用独立的 Interactions API，不需要 `apiMode` 或 OpenAI SDK。
 
 | 指令        | 作用                         |
 | ----------- | ---------------------------- |
@@ -238,11 +238,20 @@ CLI 的多轮执行依据 [OpenAI 官方的会话续接说明](https://learn.cha
 
 完成后自动回传实际结果。主 AI 不回复、只重复“已派后台执行”或私聊主回合正在忙碌时，会直接送达完成结果，不需要用户手动追问。子 agent 使用当前会话的深度思考配置，并保留 RAPI 推理项以继续工具调用。
 
-### 添加 AI 示例
+### 添加 Gemini 示例
 
+发送 `#添加ai` 后选择 `4. Gemini`，依次填写 API Key、服务器地址和模型，再设置配置别名：
+
+```text
+#添加ai
+4
+<GEMINI_API_KEY>
+默认
+gemini-4-hydrogen
+Gemini Hydrogen
 ```
-#添加ai deepseek https://api.deepseek.com/v1 sk-kfcvme50 deepseek-v4-flash
-```
+
+服务器地址可填官方 `https://generativelanguage.googleapis.com`，也可填自定义反向代理的 base URL，或完整的 `/interactions` 端点。Gemini 支持流式输出、图片输入、函数工具循环以及 Google Search 内置工具；`#切换接口` 对 Gemini 固定显示为 `Gemini Interactions`。
 
 ## 内置 NapCat 技能
 
