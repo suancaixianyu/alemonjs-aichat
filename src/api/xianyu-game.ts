@@ -7,6 +7,7 @@ const otherGameActions = {
   points24_start: "points24Start",
   points24_action: "points24Action",
   points24_exit: "points24Exit",
+  sokoban_levels: "sokobanLevels",
   sokoban_snapshot: "sokobanSnapshot",
   sokoban_start: "sokobanStart",
   sokoban_action: "sokobanAction",
@@ -14,6 +15,7 @@ const otherGameActions = {
   chinese_chess_snapshot: "chineseChessSnapshot",
   chinese_chess_start: "chineseChessStart",
   chinese_chess_action: "chineseChessAction",
+  chinese_chess_undo: "chineseChessUndo",
   chinese_chess_exit: "chineseChessExit",
   animal_chess_snapshot: "animalChessSnapshot",
   animal_chess_start: "animalChessStart",
@@ -21,10 +23,17 @@ const otherGameActions = {
   animal_chess_exit: "animalChessExit",
 } as const;
 
+/** 只读取状态、不修改对局的 action，返回值统一包成 { ok, result }。 */
+const readOnlyActions = new Set<string>(["sokoban_levels"]);
+
 type GameAction =
   | "status"
   | "gobang_snapshot"
+  | "gobang_start"
+  | "gobang_join"
+  | "gobang_place"
   | "gobang_move"
+  | "gobang_exit"
   | "minesweeper_start"
   | "minesweeper_exit"
   | "minesweeper_snapshot"
@@ -32,6 +41,12 @@ type GameAction =
   | "minesweeper_mark"
   | "minesweeper_unmark"
   | keyof typeof otherGameActions;
+
+/** 五子棋开局模式：ai 内置 AI、agent 选定对手、versus 双人。 */
+export type XianyuGobangMode = "ai" | "agent" | "versus";
+
+/** 中国象棋悔棋动作：申请、同意、拒绝。 */
+export type XianyuChessUndoAction = "request" | "approve" | "reject";
 
 /**
  * 由宿主从真实会话事件里提取的作用域，覆盖式注入到 XianyuGame 工具参数中。
@@ -132,6 +147,8 @@ export const useXianyuGameTool = async (input: {
   directions?: string;
   move?: string;
   nickname?: string;
+  mode?: XianyuGobangMode;
+  undoAction?: XianyuChessUndoAction;
   session?: XianyuGameSessionScope;
   progressReporter?: (input: {
     summary: string;
@@ -165,6 +182,32 @@ export const useXianyuGameTool = async (input: {
         ok: true,
         result: await provider.invoke("gobangSnapshot", { guid }),
       };
+    }
+    if (action === "gobang_start") {
+      return provider.invoke("gobangStart", {
+        guid,
+        mode: input.mode,
+        nickname: input.nickname,
+        session,
+      });
+    }
+    if (action === "gobang_join") {
+      return provider.invoke("gobangJoin", {
+        guid,
+        nickname: input.nickname,
+        session,
+      });
+    }
+    if (action === "gobang_place") {
+      return provider.invoke("gobangPlace", {
+        guid,
+        x: input.x,
+        y: input.y,
+        session,
+      });
+    }
+    if (action === "gobang_exit") {
+      return provider.invoke("gobangExit", { guid, session });
     }
     if (action === "gobang_move") {
       const token = pendingTurnTokens.get(guid);
@@ -247,8 +290,10 @@ export const useXianyuGameTool = async (input: {
       if (gameAction === "chinese_chess_action" || gameAction === "animal_chess_action") {
         args.move = input.move;
       }
+      if (gameAction === "chinese_chess_undo") args.action = input.undoAction;
       const result = await provider.invoke(method, args);
-      return gameAction.endsWith("_snapshot") ? { ok: true, result } : result;
+      const isReadOnly = gameAction.endsWith("_snapshot") || readOnlyActions.has(gameAction);
+      return isReadOnly ? { ok: true, result } : result;
     }
     return { ok: false, error: "不支持的咸鱼游戏操作" };
   } catch (error: any) {

@@ -1416,15 +1416,21 @@ export const tools: ChatCompletionTool[] = [
 【使用要求】
 - action=status：查询插件是否可用、可用游戏和当前会话的 AI 对手状态。
 - action=gobang_snapshot：读取当前会话五子棋的结构化棋盘。棋盘数组必须按 board[y-1][x-1] 读取：x 是从左到右的横坐标，y 是从上到下的纵坐标，均从 1 开始。
-- action=gobang_move：仅在系统明确要求处理咸鱼五子棋 AI 回合时调用，先读取棋盘，再选择空位落子。必须传 x（横坐标）和 y（纵坐标），不得交换。系统会绑定当前会话和回合令牌，不能用于普通聊天代走。
+- action=gobang_start：用户要求下五子棋时开局，mode 为 ai（内置 AI 执白，缺省）、agent（选定 AI 对手执白）或 versus（双人等待加入）。已有对局时返回 alreadyRunning=true 和当前棋盘，不要重开。
+- action=gobang_join：加入 gobang_start 以 mode=versus 发起的双人对局。
+- action=gobang_place：代真实玩家落子，传 x/y。只有该用户是参与者且轮到他时成功；人机模式会自动返回内置 AI 的白棋回应（aiMove）。
+- action=gobang_exit：由参与者结束五子棋，按模式返回胜方。
+- action=gobang_move：仅在系统明确要求处理咸鱼五子棋 AI 回合时调用，先读取棋盘，再选择空位落子。必须传 x（横坐标）和 y（纵坐标），不得交换。系统会绑定当前会话和回合令牌，不能用于普通聊天代走；AI 对手模式下的玩家落子请用会话指令或 gobang_place。
 - action=minesweeper_start：当用户要求开始或重开扫雷、或要求你全程玩一局扫雷时调用，由你直接选择难度，不要反问用户。difficulty 只接受 简单、中等、困难，缺省为 简单。当前会话已有进行中的扫雷时会返回 alreadyRunning=true 和当前棋盘，此时不要重复开始。开始前如需先看局面，可先调用 minesweeper_snapshot。
 - action=minesweeper_exit：随时结束当前会话中的扫雷。用户要求结束、放弃时，或你判断这局已无法继续（剩余未知格只能靠瞎猜且用户没有要求继续猜）时调用。
 - action=minesweeper_snapshot：读取当前会话的扫雷可见棋盘，可用于自动游玩或普通聊天中给建议。快照只含已翻开数字、旗标和未知格，不含雷区答案；数组按 board[y][x] 读取，指令坐标使用 A0 形式。
 - action=minesweeper_open/minesweeper_mark/minesweeper_unmark：当用户明确要求 Aichat 操作或自动玩扫雷时使用；cells 传 A0 形式的坐标数组，可批量操作，并应持续读取结果直至游戏结束。用户只询问建议时不得修改棋盘。
-- 24 点：points24_snapshot/start/action/exit。开始后读取 cards，action 的 expression 必须恰好使用四张牌各一次并算出 24；用户要求你代答时直接提交表达式。
-- 推箱子：sokoban_snapshot/start/action/exit。start 可传从 1 开始的 level；action 的 operation 为 move 或 undo，move 时 directions 只传 wasd。每次操作后看返回快照，按用户要求继续推进。
-- 中国象棋：chinese_chess_snapshot/start/action/exit。start 发起或加入对局；action 的 move 传 A1 A2 坐标或合法棋谱。只有当前玩家可走棋，先看快照和 current，再按用户要求代走。
-- 斗兽棋：animal_chess_snapshot/start/action/exit。start 发起或加入对局；action 的 move 传 A0 B0 格式。只有当前玩家可走棋，先看快照和 current，再按用户要求代走。
+- 24 点：points24_snapshot/start/action/exit。开始后读取 cards，action 的 expression 必须恰好使用四张牌各一次并算出 24（A=1、J=11、Q=12、K=13，只允许 + - * / 和括号）；用户要求你代答时直接提交表达式。
+- 推箱子：sokoban_levels/snapshot/start/action/exit。sokoban_levels 只列关卡编号与箱子数，不下发地图；start 的 level 从 1 开始，共 15 关；action 的 operation 为 move 或 undo，move 时 directions 只传 wasd，每段不超过 100 字符。board[row][col] 是 16×16，格子值见快照 legend（0 空、1 墙、2 目标、3 箱子、4 玩家、5 目标上的箱子、6 目标上的玩家）。会话已有进行中的对局时 start 不会重开也不会换关，要换关必须先 exit 再 start。
+- 中国象棋：chinese_chess_snapshot/start/action/undo/exit。start 发起或加入对局；action 的 move 用 A1 A2 坐标。坐标 A1-J9：字母 A-J 是从上到下的行（A 是红方底线），数字 1-9 是从左到右的列；红方在上先手，黑方在下。只有当前玩家可走棋，先看快照的 board[row][col] 与 current，再按用户要求代走。悔棋用 chinese_chess_undo，undoAction 为 request（刚走完或轮不到自己时申请）、approve、reject，且只有被申请方可以同意或拒绝。
+- 斗兽棋：animal_chess_snapshot/start/action/exit。start 发起或加入对局；action 的 move 用 A0 B0 格式。坐标 A0-I6：字母 A-I 是从上到下的行（A 是红方底线），数字 0-6 是从左到右的列；红方在上先手，蓝方在下。先看快照的 board[row][col]（含 piece/terrain/owner）与 current，再按用户要求代走。
+- 需要按规则细致操作时（推箱子多步规划、象棋走子、斗兽棋吃子、24 点求解），先调用 getSKILLDetail 读取同名技能：xianyu-points24、xianyu-sokoban、xianyu-chinese-chess、xianyu-animal-chess、xianyu-gobang、xianyu-minesweeper，再按技能流程调用本工具。
+- 开始、操作、退出使用的是系统注入的 session（含 UserId）；双人棋类必须该用户已在插件里加入对局且轮到他，才能代走，不要替另一位玩家操作。
 - 用户只是询问局面或建议时只用 snapshot；仅在用户明确要求开始、操作、接管或结束时调用会修改对局的动作。棋类游戏遵守插件的参与者和回合限制，不伪造另一位玩家。
 - 会话作用域由系统覆盖式注入（session 字段），不要自己填写或猜测 session、guid。`,
       parameters: {
@@ -1435,7 +1441,11 @@ export const tools: ChatCompletionTool[] = [
             enum: [
               "status",
               "gobang_snapshot",
+              "gobang_start",
+              "gobang_join",
+              "gobang_place",
               "gobang_move",
+              "gobang_exit",
               "minesweeper_start",
               "minesweeper_exit",
               "minesweeper_snapshot",
@@ -1446,6 +1456,7 @@ export const tools: ChatCompletionTool[] = [
               "points24_start",
               "points24_action",
               "points24_exit",
+              "sokoban_levels",
               "sokoban_snapshot",
               "sokoban_start",
               "sokoban_action",
@@ -1453,6 +1464,7 @@ export const tools: ChatCompletionTool[] = [
               "chinese_chess_snapshot",
               "chinese_chess_start",
               "chinese_chess_action",
+              "chinese_chess_undo",
               "chinese_chess_exit",
               "animal_chess_snapshot",
               "animal_chess_start",
@@ -1464,12 +1476,12 @@ export const tools: ChatCompletionTool[] = [
           x: {
             type: "number",
             description:
-              "五子棋横坐标 x，左到右为 1 到 17；仅 gobang_move 需要",
+              "五子棋横坐标 x，左到右为 1 到 17；gobang_move 与 gobang_place 需要",
           },
           y: {
             type: "number",
             description:
-              "五子棋纵坐标 y，上到下为 1 到 17；仅 gobang_move 需要",
+              "五子棋纵坐标 y，上到下为 1 到 17；gobang_move 与 gobang_place 需要",
           },
           cells: {
             type: "array",
@@ -1484,11 +1496,12 @@ export const tools: ChatCompletionTool[] = [
           },
           expression: {
             type: "string",
-            description: "24 点表达式；仅 points24_action 需要，必须使用本局四张牌各一次",
+            description:
+              "24 点表达式；仅 points24_action 需要。必须使用本局四张牌各一次，只允许 + - * / 和括号，A=1、J=11、Q=12、K=13",
           },
           level: {
             type: "number",
-            description: "推箱子关卡编号，从 1 开始；仅 sokoban_start 使用",
+            description: "推箱子关卡编号，从 1 开始，共 15 关；仅 sokoban_start 使用",
           },
           operation: {
             type: "string",
@@ -1497,15 +1510,29 @@ export const tools: ChatCompletionTool[] = [
           },
           directions: {
             type: "string",
-            description: "推箱子移动方向，只能由 wasd 组成；sokoban_action 且 operation=move 时使用",
+            description:
+              "推箱子移动方向，只能由 wasd 组成，每段不超过 100 字符；sokoban_action 且 operation=move 时使用",
           },
           move: {
             type: "string",
-            description: "棋类走法：中国象棋如 A1 A2，斗兽棋如 A0 B0；仅对应棋类 action 使用",
+            description:
+              "棋类走法：中国象棋如 A1 A2（坐标范围 A1-J9），斗兽棋如 A0 B0（坐标范围 A0-I6）；仅对应棋类 action 使用",
           },
           nickname: {
             type: "string",
             description: "棋类发起或加入对局时显示的昵称；可省略",
+          },
+          mode: {
+            type: "string",
+            enum: ["ai", "agent", "versus"],
+            description:
+              "五子棋开局模式：ai 内置 AI 执白（缺省）、agent 选定的 AI 对手执白、versus 双人等待加入；仅 gobang_start 使用",
+          },
+          undoAction: {
+            type: "string",
+            enum: ["request", "approve", "reject"],
+            description:
+              "中国象棋悔棋动作：request 申请、approve 同意、reject 拒绝；仅 chinese_chess_undo 使用，缺省 request",
           },
           session: {
             type: "object",
@@ -3734,6 +3761,8 @@ export const availableTools = {
     directions,
     move,
     nickname,
+    mode,
+    undoAction,
     session,
     progressReporter,
   }) =>
@@ -3750,6 +3779,8 @@ export const availableTools = {
       directions,
       move,
       nickname,
+      mode,
+      undoAction,
       session,
       progressReporter,
     }),

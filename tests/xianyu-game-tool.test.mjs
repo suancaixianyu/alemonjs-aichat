@@ -36,6 +36,7 @@ const otherGameActions = {
   points24_start: "points24Start",
   points24_action: "points24Action",
   points24_exit: "points24Exit",
+  sokoban_levels: "sokobanLevels",
   sokoban_snapshot: "sokobanSnapshot",
   sokoban_start: "sokobanStart",
   sokoban_action: "sokobanAction",
@@ -43,19 +44,28 @@ const otherGameActions = {
   chinese_chess_snapshot: "chineseChessSnapshot",
   chinese_chess_start: "chineseChessStart",
   chinese_chess_action: "chineseChessAction",
+  chinese_chess_undo: "chineseChessUndo",
   chinese_chess_exit: "chineseChessExit",
   animal_chess_snapshot: "animalChessSnapshot",
   animal_chess_start: "animalChessStart",
   animal_chess_action: "animalChessAction",
   animal_chess_exit: "animalChessExit",
 };
+
+// 五子棋新增的玩家侧动作：开局、加入、代落子、结束。
+const gobangActions = {
+  gobang_start: "gobangStart",
+  gobang_join: "gobangJoin",
+  gobang_place: "gobangPlace",
+  gobang_exit: "gobangExit",
+};
 const otherProviderActions = Object.fromEntries(
-  Object.values(otherGameActions).map((method) => [
+  [...Object.values(otherGameActions), ...Object.values(gobangActions)].map((method) => [
     method,
     {
       handler: (input) => {
         invocations.push([method, input]);
-        return method.endsWith("Snapshot")
+        return method.endsWith("Snapshot") || method === "sokobanLevels"
           ? { game: method, guid: input.guid }
           : { ok: true, method };
       },
@@ -158,10 +168,10 @@ test("XianyuGame 工具声明了扫雷开始与结束动作", () => {
 test("XianyuGame 声明四款游戏的完整操作与参数", () => {
   const tool = tools.find((item) => item.function.name === "XianyuGame");
   const params = tool.function.parameters.properties;
-  for (const action of Object.keys(otherGameActions)) {
+  for (const action of [...Object.keys(otherGameActions), ...Object.keys(gobangActions)]) {
     assert.ok(params.action.enum.includes(action), `${action} 未暴露给模型`);
   }
-  for (const key of ["expression", "level", "operation", "directions", "move", "nickname"]) {
+  for (const key of ["expression", "level", "operation", "directions", "move", "nickname", "mode", "undoAction"]) {
     assert.ok(params[key], `${key} 参数未声明`);
   }
 });
@@ -176,6 +186,7 @@ test("四款游戏的快照、开始、操作、退出均转发到同一玩家�
     directions: "wasd",
     move: "A0 B0",
     nickname: "玩家一",
+    undoAction: "request",
   };
   for (const [action, method] of Object.entries(otherGameActions)) {
     invocations.length = 0;
@@ -196,12 +207,40 @@ test("四款游戏的快照、开始、操作、退出均转发到同一玩家�
     if (action === "chinese_chess_action" || action === "animal_chess_action") {
       expected.move = values.move;
     }
+    if (action === "chinese_chess_undo") {
+      expected.action = values.undoAction;
+    }
     assert.deepEqual(invocations, [[method, expected]], action);
     assert.equal(result.ok, true, action);
     if (action.endsWith("_snapshot")) {
       assert.deepEqual(result.result, { game: method, guid }, action);
     }
   }
+});
+
+test("五子棋玩家侧动作带会话作用域转发到插件", async () => {
+  const guid = "group-1";
+  const session = { guid, UserId: "user-1", IsPrivate: false };
+  const cases = [
+    ["gobang_start", { mode: "versus", nickname: "甲" }, "gobangStart", { guid, mode: "versus", nickname: "甲", session }],
+    ["gobang_join", { nickname: "乙" }, "gobangJoin", { guid, nickname: "乙", session }],
+    ["gobang_place", { x: 8, y: 8 }, "gobangPlace", { guid, x: 8, y: 8, session }],
+    ["gobang_exit", {}, "gobangExit", { guid, session }],
+  ];
+  for (const [action, extra, method, expected] of cases) {
+    invocations.length = 0;
+    const result = await useXianyuGameTool({ action, guid, session, ...extra });
+    assert.deepEqual(invocations, [[method, expected]], action);
+    assert.equal(result.ok, true, action);
+  }
+});
+
+test("五子棋玩家侧动作在缺少 guid 时拒绝", async () => {
+  invocations.length = 0;
+  const result = await useXianyuGameTool({ action: "gobang_place", x: 8, y: 8 });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /guid/);
+  assert.deepEqual(invocations, []);
 });
 
 test("minesweeper_start 透传会话作用域与难度并转发进度图片", async () => {

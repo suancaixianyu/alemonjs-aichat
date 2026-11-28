@@ -16,6 +16,14 @@ description: 在咸鱼插件派发的五子棋 AI 回合中读取全局棋盘，
 5. 若没有强制点，优先从 `tactics.recommendedMoves` 中选择最高分空位。该列表复用了咸鱼内置 AI 的攻防评分；只有你能从完整棋盘明确说明更优战术时，才选择列表中的其他候选。不要随机落边角。
 6. 调用 `XianyuGame`，`action` 为 `gobang_move`，传入选定的 `x` 和 `y`。一次成功后不要再尝试其他位置。
 
+## 非 AI 回合的用法
+
+普通聊天里用户要求下五子棋时，不走本技能的回合流程：
+
+- 用 `gobang_start` 开局，`mode` 为 `ai`（内置 AI 执白）、`agent`（选定的 AI 对手执白）或 `versus`（双人，等对方 `gobang_join`）。
+- 代用户落子用 `gobang_place`，传 `x`/`y`；人机模式会返回 `aiMove` 表示内置 AI 的回应。
+- `agent` 模式下不要用 `gobang_place`：玩家落子要用会话指令才会触发对手回合，工具只处理 AI 自己的 `gobang_move`。
+
 ## 规则
 
 - `tactics` 由咸鱼插件基于真实棋盘计算，是一手胜负的权威结果；它与棋盘图、聊天中的夸张说法冲突时，以它为准。
