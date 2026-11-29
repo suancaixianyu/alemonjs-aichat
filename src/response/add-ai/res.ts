@@ -107,13 +107,14 @@ const fetchModels = async (
   host?: string,
 ): Promise<string[]> => {
   const config = PROVIDERS[provider];
+  const httpProxy = String(getAiChatConfigValue().httpProxy || "").trim();
   return fetchProviderModels({
     host: host || config.host,
     modelsPath: config.modelsPath,
     key,
     provider,
-    httpProxy: getAiChatConfigValue().httpProxy,
-    useProxy: false,
+    httpProxy,
+    useProxy: provider === "gemini" && Boolean(httpProxy),
   });
 };
 

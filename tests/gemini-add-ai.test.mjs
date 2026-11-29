@@ -96,6 +96,8 @@ test("Gemini 添加流程保留自定义反代地址并写入 provider=gemini", 
   assert.equal(fetchCalls[0].provider, "gemini");
   assert.equal(fetchCalls[0].host, "https://proxy.example/gemini/interactions");
   assert.equal(fetchCalls[0].key, "gemini-key");
+  assert.equal(fetchCalls[0].httpProxy, "http://127.0.0.1:7897");
+  assert.equal(fetchCalls[0].useProxy, true);
   assert.match(latestText(), /gemini-4-hydrogen/);
 
   assert.equal(await run("1"), true);

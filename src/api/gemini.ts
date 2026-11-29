@@ -458,15 +458,78 @@ const ensureStreamStep = (steps: Map<number, any>, index: number, delta: any) =>
   return step;
 };
 
+const GEMINI_CONNECTION_RETRIES = 2;
+
+const isGeminiConnectionError = (error: any, seen = new Set<any>()): boolean => {
+  if (!error || seen.has(error)) return false;
+  seen.add(error);
+
+  const name = String(error.name || "");
+  const message = String(error.message || error);
+  if (
+    /(?:^connectionerror$|connecttimeouterror)/i.test(name) ||
+    /(?:fetch failed|connecttimeout|econnreset|econnrefused|enotfound|etimedout|networkerror)/i.test(
+      message,
+    )
+  ) {
+    return true;
+  }
+
+  return isGeminiConnectionError(error.cause, seen);
+};
+
+const waitBeforeGeminiRetry = (attempt: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason || new Error("Gemini 请求已取消"));
+      return;
+    }
+    const timeout = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, 1_000 * attempt);
+    const onAbort = () => {
+      clearTimeout(timeout);
+      reject(signal.reason || new Error("Gemini 请求已取消"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+
+const withGeminiConnectionRetry = async <T>(
+  request: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<T> => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        signal.aborted ||
+        attempt >= GEMINI_CONNECTION_RETRIES ||
+        !isGeminiConnectionError(error)
+      ) {
+        if (isGeminiConnectionError(error) && !signal.aborted) {
+          throw new Error(
+            "Gemini 连接失败。请检查服务器到 Gemini API 的网络，或在 AI 配置中启用代理并设置可用的 HTTP 代理。",
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+      await waitBeforeGeminiRetry(attempt + 1, signal);
+    }
+  }
+};
+
 const streamGeminiInteraction = async (
   client: any,
   body: any,
   signal: AbortSignal,
   onTextDelta?: (delta: string) => Promise<void> | void,
 ) => {
-  const stream = await client.interactions.create(
-    { ...body, stream: true },
-    { signal },
+  const stream = await withGeminiConnectionRetry(
+    () => client.interactions.create({ ...body, stream: true }, { signal }),
+    signal,
   );
   const steps = new Map<number, any>();
   let completedInteraction: any = null;
@@ -573,6 +636,9 @@ export const requestGeminiCompletion = async ({
     return streamGeminiInteraction(geminiClient, body, signal, onTextDelta);
   }
 
-  const interaction = await geminiClient.interactions.create(body, { signal });
+  const interaction = await withGeminiConnectionRetry(
+    () => geminiClient.interactions.create(body, { signal }),
+    signal,
+  );
   return convertGeminiInteractionToCapi(interaction);
 };

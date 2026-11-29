@@ -1,4 +1,5 @@
 import nodeFetch from "node-fetch";
+import { Readable } from "node:stream";
 import { HttpsProxyAgent } from "https-proxy-agent";
 
 /**
@@ -10,8 +11,35 @@ export const createOpenAIProxyFetch = (proxyUrl?: string) => {
   if (!normalized) return undefined;
 
   const agent = new HttpsProxyAgent(normalized);
-  return ((url: any, init: any = {}) =>
-    nodeFetch(url, { ...init, agent } as any)) as any;
+  return (async (input: any, init: any = {}) => {
+    // GoogleGenAI supplies a WHATWG Request object; node-fetch accepts its own
+    // Request type, so pass the URL and request options explicitly instead.
+    const isRequest =
+      input &&
+      typeof input === "object" &&
+      typeof input.url === "string" &&
+      typeof input.method === "string" &&
+      input.headers;
+    if (!isRequest) {
+      return nodeFetch(input, { ...init, agent } as any);
+    }
+
+    const requestOptions: any = {
+      method: input.method,
+      headers: input.headers,
+      signal: input.signal,
+      redirect: input.redirect,
+      ...init,
+    };
+    if (requestOptions.body === undefined && input.body != null) {
+      requestOptions.body =
+        typeof input.body.getReader === "function"
+          ? Readable.fromWeb(input.body)
+          : input.body;
+    }
+
+    return nodeFetch(input.url, { ...requestOptions, agent } as any);
+  }) as any;
 };
 
 /**
