@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-aichat",
-  "version": "1.0.121",
+  "version": "1.0.122",
   "description": "alemonjs-aichat",
   "author": "suancaixianyu",
   "license": "MIT",
@@ -191,7 +191,7 @@
   },
   "dependencies": {
     "@ai-sdk/xai": "^3.0.60",
-    "@alemonjs/db": "^0.0.16",
+    "@alemonjs/db": "^0.0.21",
     "@aws-sdk/client-s3": "^3.975.0",
     "@aws-sdk/s3-request-presigner": "^3.975.0",
     "@google/genai": "3.6.1",
@@ -216,5 +216,5 @@
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   },
-  "gitHead": "21e504eedb8e0762dfe99963a37f7f3433856ab5"
+  "gitHead": "3e2d42f93c7efe77abfb93413e4ad3e12088f2d7"
 }
