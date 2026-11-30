@@ -2,6 +2,7 @@ import { getMessageTimeString } from "@src/api/format";
 import { loadSkills } from "@src/api/loadSkill";
 import { buildUserPermissionPrompt } from "@src/api/user-permission";
 import { toolSessionController } from "@src/api/tool-session-controller";
+import { TOOL_SEARCH_USAGE_PROMPT } from "@src/api/tool-search";
 import redisClient from "@src/config";
 import { Events } from "alemonjs";
 import { emojiMap } from "@src/emoji";
@@ -458,6 +459,7 @@ export const getChatConfig = async (
   
   ## 工具使用总则
   - 用户需要特定操作时，优先选用合适的工具函数来完成需求
+  ${TOOL_SEARCH_USAGE_PROMPT}
   ${
     useProviderWebSearch
       ? "- 当前已启用厂商内置网页搜索，应直接使用内置搜索；为避免重复，本轮不提供 LocalBrowser"
@@ -467,7 +469,7 @@ export const getChatConfig = async (
   ${contextPrompt}
   ${followupPrompt}
   - 读取会话现有项目：Agentxxxxx...（只读操作无需开启agent）；创建/修改/执行等写操作需主人先 #开启agent，或当前群已开启完全访问；删除权限只看下方「当前用户权限」
-  - 下方「当前用户权限」是本轮实际权限。没有列出的能力不要调用；审核或权限被拒绝后，不要改命令、换工具或拆步骤再试
+  - 下方「当前用户权限」是本轮实际权限；search_tools 返回 available=true 表示工具在该权限范围内可用，首批工具列表未显示只代表尚未加载。没有列出的能力不要调用；审核或权限被拒绝后，不要改命令、换工具或拆步骤再试
   - 公共知识库位于 public/knowledge/，可跨会话只读访问；能不能修改只看「当前用户权限」
   - 仅当当前用户权限写明可以访问 root 时，才用 Agent* 的 scope=root。仅当写明可以执行服务器命令时，才用 RunServerCommand，并把 workingDirectory 设为目标目录
   - 用户提到本地仓库/知识库/参考项目时，先检查 public/{guid} 现有内容（优先 knowledge/），至少搜索/列目录一次后再下结论；不确定 guid 时先 AgentListWorkspaces
