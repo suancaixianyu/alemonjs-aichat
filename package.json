@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-aichat",
-  "version": "1.0.122",
+  "version": "1.0.123",
   "description": "alemonjs-aichat",
   "author": "suancaixianyu",
   "license": "MIT",
@@ -216,5 +216,5 @@
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   },
-  "gitHead": "3e2d42f93c7efe77abfb93413e4ad3e12088f2d7"
+  "gitHead": "537a90cca6b3987f663f25e4ecd5bbb201e295c3"
 }
