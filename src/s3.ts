@@ -19,8 +19,8 @@ const R2_CONFIG = {
   accessKeyId: "f8f0d360d3156a1667c527c5ea4b18d7",
   secretAccessKey:
     "365f44cf6079054ad99923dd32966d0aba4e4d2d24726cadcd0102a7c2e7bc08",
-  bucket: "images",
-  publicDomain: "https://r2img.ccxk.top",
+  bucket: "schub",
+  publicDomain: "https://r2.ccxk.top",
   endpoint: "https://b24a196dc2ee578845bb555d53812508.r2.cloudflarestorage.com",
 };
 
