@@ -10,6 +10,10 @@ import {
 import redisClient from "@src/config";
 
 import { uploadImageToR2 } from "@src/s3";
+import {
+  isBase64ImageSource,
+  saveBase64ImageSource,
+} from "@src/api/gptImage";
 import { imageReview } from "@src/api/review";
 import errorimg from "@src/assets/error.png";
 
@@ -94,10 +98,21 @@ const extractAt = (text: string, list: string[]) => {
 
 const processImage = async (img: string, e: any, cfg: any) => {
   const isNetwork = /^https?:\/\//.test(img);
-  let finalImg = img;
+  const localImagePath = saveBase64ImageSource(img);
+  if (isBase64ImageSource(img) && !localImagePath) return null;
+  let finalImg = localImagePath || img;
 
   if (e.Platform === "scbbs" && isNetwork) {
-    finalImg = await uploadImageToR2(img);
+    try {
+      const uploadedImg = await uploadImageToR2(img);
+      if (typeof uploadedImg === "string" && uploadedImg.trim()) {
+        finalImg = uploadedImg;
+      } else {
+        console.warn("AI回复图片上传R2未返回地址，改用原始链接");
+      }
+    } catch (error) {
+      console.error("AI回复图片上传R2失败，改用原始链接:", error);
+    }
   }
 
   if (cfg.isOpenR18 !== "1" && finalImg) {

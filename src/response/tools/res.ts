@@ -15,6 +15,10 @@ import { imageReview } from "@src/api/review";
 import { uploadImageToR2 } from "@src/s3";
 import { getAiChatConfigValue } from "@src/config/app";
 import { requestGeminiCompletion } from "@src/api/gemini";
+import {
+  isBase64ImageSource,
+  saveBase64ImageSource,
+} from "@src/api/gptImage";
 
 export const selects = onSelects(["message.create", "private.message.create"]);
 // inline regex will be used directly in condition checks
@@ -110,7 +114,21 @@ export default onResponse(selects, async (e) => {
     });
 
     if (res && typeof res === "object" && res.length > 0) {
-      const originalImgUrl = String(res[0]?.url || "").trim();
+      const imageItem = res[0];
+      const returnedImage =
+        typeof imageItem === "string"
+          ? imageItem.trim()
+          : typeof imageItem?.url === "string"
+            ? imageItem.url.trim()
+            : "";
+      const localImagePath = returnedImage
+        ? saveBase64ImageSource(returnedImage)
+        : undefined;
+      if (isBase64ImageSource(returnedImage) && !localImagePath) {
+        message.send(format(Text("Grok 画图失败了喵~：图片数据无法保存为本地文件")));
+        return;
+      }
+      const originalImgUrl = localImagePath || returnedImage;
       if (!originalImgUrl) {
         message.send(format(Text("Grok 画图失败了喵~：接口未返回图片地址")));
         return;
@@ -121,7 +139,12 @@ export default onResponse(selects, async (e) => {
       );
       let imgUrl = originalImgUrl;
       try {
-        imgUrl = await uploadImageToR2(downloadUrl);
+        const uploadedImgUrl = await uploadImageToR2(downloadUrl);
+        if (typeof uploadedImgUrl === "string" && uploadedImgUrl.trim()) {
+          imgUrl = uploadedImgUrl;
+        } else {
+          console.warn("Grok画图结果上传R2未返回地址，改用原始链接");
+        }
       } catch (error) {
         console.error("Grok画图结果上传R2失败，改用原始链接:", error);
       }
@@ -348,13 +371,33 @@ export default onResponse(selects, async (e) => {
 
     if (res && Array.isArray(res) && res.length > 0) {
       const imgItem = res[0];
-      const imgUrl = typeof imgItem === 'string' ? imgItem : imgItem.url;
+      const imgUrl =
+        typeof imgItem === "string"
+          ? imgItem.trim()
+          : typeof imgItem?.url === "string"
+            ? imgItem.url.trim()
+            : "";
+      const localImagePath = imgUrl ? saveBase64ImageSource(imgUrl) : undefined;
+      if (isBase64ImageSource(imgUrl) && !localImagePath) {
+        message.send(format(Text("GPT 画图失败了喵~：图片数据无法保存为本地文件")));
+        return;
+      }
+      const imageSource = localImagePath || imgUrl;
+      if (!imageSource) {
+        message.send(format(Text("GPT 画图失败了喵~：接口未返回图片地址")));
+        return;
+      }
 
-      let r2Url = imgUrl;
+      let r2Url = imageSource;
       try {
-        r2Url = await uploadImageToR2(imgUrl);
+        const uploadedImgUrl = await uploadImageToR2(imageSource);
+        if (typeof uploadedImgUrl === "string" && uploadedImgUrl.trim()) {
+          r2Url = uploadedImgUrl;
+        } else {
+          console.warn("GPT画图上传R2未返回地址，改用原始图片");
+        }
       } catch (err) {
-        console.error("GPT画图上传R2失败:", err);
+        console.error("GPT画图上传R2失败，改用原始图片:", err);
       }
       const imageMessage = /^https?:\/\//i.test(r2Url)
         ? ImageURL(r2Url)

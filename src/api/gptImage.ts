@@ -13,7 +13,7 @@ type GPTImageResponsesRequestOptions = {
   quality: string;
 };
 
-type Base64ImageFormat = "png" | "jpg";
+type Base64ImageFormat = "png" | "jpg" | "webp" | "gif";
 
 /** 将图片接口返回的无前缀 Base64 保存到统一的图片输出目录。 */
 export const saveBase64Image = (
@@ -30,28 +30,92 @@ export const saveBase64Image = (
   return savePath;
 };
 
+export const isBase64ImageSource = (source: string) => {
+  const value = source.trim();
+  return (
+    /^data:image\//i.test(value) ||
+    /^base64:\/\//i.test(value) ||
+    (value.length >= 128 && /^[A-Za-z0-9+/]+={0,2}$/.test(value))
+  );
+};
+
+/** 将 Base64/data URL 图片保存为本地文件，避免把图片数据继续传给模型。 */
+export const saveBase64ImageSource = (
+  source: string,
+  outputDir = "./public/image_out",
+) => {
+  const value = source.trim();
+  const dataUrl = value.match(
+    /^data:image\/(png|jpe?g|webp|gif);base64,([\s\S]+)$/i,
+  );
+  const base64 = dataUrl
+    ? dataUrl[2]
+    : value.startsWith("base64://")
+      ? value.slice("base64://".length)
+      : value;
+  const bytes = Buffer.from(base64, "base64");
+  if (!bytes.length) return undefined;
+
+  let format: Base64ImageFormat | undefined;
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    format = "png";
+  } else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    format = "jpg";
+  } else if (
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    format = "webp";
+  } else if (/^GIF8[79]a$/.test(bytes.toString("ascii", 0, 6))) {
+    format = "gif";
+  } else if (dataUrl) {
+    format = dataUrl[1].toLowerCase() === "jpeg" ? "jpg" : dataUrl[1].toLowerCase() as Base64ImageFormat;
+  } else if (isBase64ImageSource(value)) {
+    return undefined;
+  } else {
+    return undefined;
+  }
+
+  return saveBase64Image(bytes.toString("base64"), format, outputDir);
+};
+
 /** 兼容 Grok 图片接口的 URL 旧格式与 b64_json 新格式。 */
 export const normalizeGrokImageData = (
   data: unknown,
   outputDir = "./public/image_out",
 ) => {
+  if (typeof data === "string") {
+    const savedPath = saveBase64ImageSource(data, outputDir);
+    if (savedPath) return [{ type: "image", url: savedPath }];
+    return isBase64ImageSource(data)
+      ? "图片 Base64 数据无法保存为本地文件"
+      : data;
+  }
   if (!Array.isArray(data)) return data;
 
   return data.map((item) => {
-    if (
-      !item ||
-      typeof item !== "object" ||
-      typeof item.b64_json !== "string" ||
-      !item.b64_json.trim()
-    ) {
-      return item;
-    }
+    if (!item || typeof item !== "object") return item;
 
     const { b64_json, ...rest } = item;
+    if (typeof b64_json === "string" && b64_json.trim()) {
+      return {
+        ...rest,
+        type: "image",
+        url: saveBase64Image(b64_json, "jpg", outputDir),
+      };
+    }
+
+    if (typeof rest.url === "string") {
+      const savedPath = saveBase64ImageSource(rest.url, outputDir);
+      if (savedPath) return { ...rest, type: "image", url: savedPath };
+      if (isBase64ImageSource(rest.url)) {
+        throw new Error("图片 Base64 数据无法保存为本地文件");
+      }
+    }
+
+    if (typeof b64_json === "string") return rest;
     return {
-      ...rest,
-      type: "image",
-      url: saveBase64Image(b64_json, "jpg", outputDir),
+      ...item,
     };
   });
 };

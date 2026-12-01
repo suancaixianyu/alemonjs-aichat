@@ -25,8 +25,10 @@ import {
   buildGPTImageResponsesRequest,
   extractGPTImageResponseBase64,
   formatGPTImageError,
+  isBase64ImageSource,
   normalizeGrokImageData,
   saveBase64Image,
+  saveBase64ImageSource,
   shouldFallbackGPTImageMode,
   type GPTImageRequestMode,
 } from "./gptImage";
@@ -4523,7 +4525,11 @@ export const availableTools = {
 
       // URL 结果交给外层上传 R2；上传失败时外层可直接回退到原始链接
       if (result.url) {
-        return [{ type: "image", url: result.url }];
+        const localPath = saveBase64ImageSource(result.url);
+        if (isBase64ImageSource(result.url) && !localPath) {
+          return "生成图片失败：图片 Base64 数据无法保存为本地文件";
+        }
+        return [{ type: "image", url: localPath || result.url }];
       }
 
       const imageData = result.base64
