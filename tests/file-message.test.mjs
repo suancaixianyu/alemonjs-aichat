@@ -37,6 +37,7 @@ mock.module(moduleUrl("config"), { defaultExport: new Proxy(overrides, {
 mock.module(moduleUrl("redis"), { namedExports: { redis: {} } });
 mock.module(moduleUrl("s3"), { namedExports: {
   uploadImageToR2: async () => {
+    state.uploads = (state.uploads || 0) + 1;
     if (state.uploadFails) throw new Error("storage unavailable");
     return "https://files.example/image.webp";
   },
@@ -362,4 +363,22 @@ test("XMind 的 ZIP 容器取得真实字节后可列目录和读取 content.jso
   const listing = parseChatFileBuffer(bytes, "空白思维导图.xmind", { action: "inspect" });
   assert.equal(listing.entries[0].path, "content.json");
   assert.match(parseChatFileBuffer(bytes, "空白思维导图.xmind", { action: "read", entryPath: "content.json" }).content, /思维导图/);
+});
+
+test("关闭图片中转后原样传递引用图、消息图和图片文件，重新开启后恢复上传", async () => {
+  const urls = ["reply", "message", "file"].map(name => `https://example.org/${name}.jpg?sig=a%2Bb&n=1`);
+  const input = event([{ Type: "file", FileName: "photo.jpg", Url: urls[2] }], {
+    img: [urls[1]], reply: { message: [{ type: "image", data: { url: urls[0] } }] },
+  });
+  const direct = { ...cfg, complexOutputIsOpen: "1", config: { ...cfg.config, imageRelay: false } };
+  state.uploads = 0;
+  const result = await buildUserMessage(input, direct);
+  assert.deepEqual(result.validImageUrls, urls);
+  assert.deepEqual(result.content.filter(p => p.type === "image_url").map(p => p.image_url.url), urls);
+  assert.equal(state.uploads, 0);
+  const enabled = await buildUserMessage(event([], { img: [urls[1]] }), {
+    ...direct, config: { ...cfg.config, imageRelay: true },
+  });
+  assert.deepEqual(enabled.validImageUrls, ["https://files.example/image.webp"]);
+  assert.equal(state.uploads, 1);
 });

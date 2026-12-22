@@ -718,6 +718,7 @@ export const buildUserMessage = async (
       .filter(Boolean)
       .map(async (url) => {
         try {
+          if (cfg.config.imageRelay === false) return url;
           return await uploadImageToR2(url);
         } catch (error) {
           console.error("上传图片失败:", url, error);
@@ -737,7 +738,7 @@ export const buildUserMessage = async (
   });
 
   if (cfg.fileMessageSwitch !== "0") {
-    const files = await Promise.all(collectFileMedia(e).map((item) => resolveFileContent(item, e)));
+    const files = await Promise.all(collectFileMedia(e).map((item) => resolveFileContent(item, e, cfg.config.imageRelay)));
     for (const file of files) {
       if (!file) continue;
       rawMessage += `\n\n${formatFileBlock(file)}`;

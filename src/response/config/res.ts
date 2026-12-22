@@ -183,6 +183,7 @@ export default onResponse(selects, async (e, next) => {
       ? `运行状态: 调用中: ${currentTool}`
       : "运行状态: 空闲";
     const configLine = `当前配置: ${currentAI || "未设置"}`;
+    const relayStatus = `图片中转: ${config.imageRelay === false ? "关闭" : "开启"}`;
     const httpProxyEnabled = redisClient.isAIProxyEnabled(config);
     const httpProxyConfigured = Boolean(
       String(getAiChatConfigValue().httpProxy || "").trim(),
@@ -206,7 +207,7 @@ export default onResponse(selects, async (e, next) => {
       message.send(
         format(
           Text(
-            [runtimeLine, configLine, httpProxyStatus, toolProxyStatus, note]
+            [runtimeLine, configLine, relayStatus, httpProxyStatus, toolProxyStatus, note]
               .filter(Boolean)
               .join("\n"),
           ),
@@ -223,6 +224,7 @@ export default onResponse(selects, async (e, next) => {
           [
             runtimeLine,
             configLine,
+            relayStatus,
             httpProxyStatus,
             toolProxyStatus,
             formatAIContextStatus(stats, capiContextLimit),

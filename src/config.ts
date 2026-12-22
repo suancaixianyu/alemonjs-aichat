@@ -1010,11 +1010,16 @@ class db {
   }
 
   /**
-   * 修改当前会话 AI 的代理开关，并同步回该 AI 的持久化配置。
+   * 修改当前会话 AI 的开关，并同步回该 AI 的持久化配置。
    * 这样切到别的配置再切回来，仍保留各自的开关。
    */
-  async setCurrentAIProxy(
+  async setCurrentAIProxy(guid: string, enable: boolean) {
+    return this.setCurrentAIFlag(guid, "useProxy", enable);
+  }
+
+  async setCurrentAIFlag(
     guid: string,
+    flag: "useProxy" | "imageRelay",
     enable: boolean,
   ): Promise<AIConfig | null> {
     const currentConfig = await this.getAIConfig(guid);
@@ -1035,13 +1040,13 @@ class db {
         if (savedConfig) {
           await this.setProviderAIModel(provider, name, {
             ...savedConfig,
-            useProxy: enable,
+            [flag]: enable,
           });
         }
       }
     }
 
-    const nextConfig = { ...currentConfig, useProxy: enable };
+    const nextConfig = { ...currentConfig, [flag]: enable };
     await this.setAIConfig(guid, nextConfig);
     return nextConfig;
   }

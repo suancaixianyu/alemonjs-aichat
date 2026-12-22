@@ -313,7 +313,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
   if (fileItems.length > 0) {
     console.log("有文件消息", fileItems.length, "个");
     const resolvedFiles = (
-      await Promise.all(fileItems.map((item) => resolveFileContent(item, e)))
+      await Promise.all(fileItems.map((item) => resolveFileContent(item, e, config.imageRelay)))
     ).filter((file) => file !== null);
 
     // 图片类型的文件复用图片管线
@@ -331,6 +331,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
   // 下载图片并转换为 Base64
   const imageurls = await Promise.all(
     imgs.map(async (imageUrl) => {
+      if (config.imageRelay === false) return imageUrl;
       return await uploadImageToR2(imageUrl);
     }),
   );

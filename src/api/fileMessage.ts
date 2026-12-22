@@ -295,6 +295,7 @@ const extractTextContent = (
 export const resolveFileContent = async (
   item: FileMediaItem,
   e: any,
+  imageRelay = true,
 ): Promise<ResolvedFile | null> => {
   let fileName = item.FileName || "未命名文件";
   const fileSize = item.FileSize;
@@ -309,6 +310,11 @@ export const resolveFileContent = async (
       baseInfo.attachmentId = await saveAttachment(e, item);
       return { ...baseInfo, error: "文件超过 50 MB 处理上限" };
     }
+    if (!imageRelay && item.Url && /^https?:\/\//i.test(item.Url) &&
+        (isImageFile(fileName) || item.MimeType?.startsWith("image/"))) {
+      baseInfo.attachmentId = await saveAttachment(e, item);
+      return { ...baseInfo, kind: "image", url: item.Url };
+    }
     const diagnostics: string[] = [];
     const buffer = await fetchFileBuffer(item, e, diagnostics);
     fileName = item.FileName || fileName;
@@ -322,7 +328,7 @@ export const resolveFileContent = async (
     if (isImageFile(fileName) || item.MimeType?.startsWith("image/")) {
       if (!buffer) return { ...baseInfo, error: `无法获取图片文件内容：${diagnostics.join("；") || "没有可用文件来源"}` };
       const source = `data:${item.MimeType || "image/" + (getExtension(fileName) === "jpg" ? "jpeg" : getExtension(fileName))};base64,${buffer.toString("base64")}`;
-      const url = await uploadImageToR2(source).catch(() => source);
+      const url = imageRelay ? await uploadImageToR2(source).catch(() => source) : source;
       return {
         ...baseInfo,
         kind: "image",

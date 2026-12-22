@@ -35,6 +35,8 @@ export interface AIConfig {
   alias?: string;
   /** 该 AI 配置是否走 aichat.httpProxy。未配置时默认直连。 */
   useProxy?: boolean;
+  /** 接收图片时先上传至 R2，默认开启。 */
+  imageRelay?: boolean;
   builtinTools?: {
     /** 未配置时按 true 处理，以兼容旧配置。 */
     enabled?: boolean;

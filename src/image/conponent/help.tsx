@@ -58,7 +58,7 @@ export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
             </p>
             <div className="mt-4 text-base text-[#90cdfd]">
               {isHome
-                ? "发送 /帮助 分类，也可以输入分类编号，例如 /帮助 1"
+                ? "发送 /帮助 分类，或用 #帮助1 2 查看第 1 类第 2 页"
                 : `第 ${view.page} / ${view.pageCount} 页 · 共 ${view.group.items.length} 条指令`}
             </div>
           </header>

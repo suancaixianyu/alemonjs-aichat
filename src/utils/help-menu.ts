@@ -21,7 +21,7 @@ export const commonHelpItems = helpGroups
   .filter((item) => item.common);
 export const HELP_PAGE_SIZE = 8;
 export const HELP_COMMAND_PATTERN =
-  /^(?:\/|#)(?:ai)?(?:指令|帮助|菜单|功能)(?:\s+(.+?))?\s*$/i;
+  /^(?:\/|#)(?:ai)?(?:指令|帮助|菜单|功能)(?:(?:\s+|(?=\d+(?:\s+\d+)?\s*$))(.+?))?\s*$/i;
 
 export type HelpView =
   | { kind: "home" }
@@ -85,7 +85,7 @@ export const getHelpText = (view: HelpView) => {
   if (view.kind === "home") {
     return [
       `${help.title} · 帮助首页`,
-      "发送 /帮助 分类 查看指令，也可以使用分类编号。",
+      "发送 /帮助 分类，或用 #帮助1 2 查看第 1 类第 2 页",
       ...helpGroups.map(
         (group, index) =>
           `${index + 1}. ${group.title}：${helpCategoryCommand(group)}\n   ${group.desc}`,

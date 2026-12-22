@@ -363,6 +363,20 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
+  const relay = e.msg.match(/^[#\/](开启|关闭)图片中转$/);
+  if (relay) {
+    if (!e.IsMaster) {
+      message.send(format(Text("仅管理员可设置图片中转。")));
+      return;
+    }
+    const enable = relay[1] === "开启";
+    const updated = await redisClient.setCurrentAIFlag(e.guid, "imageRelay", enable);
+    message.send(format(Text(updated
+      ? `已为 ${updated.model} ${relay[1]}图片中转。${enable ? "图片将先上传至图床。" : "图片原链接将直接传给模型。"}`
+      : "当前没有可用的 AI 配置。")));
+    return;
+  }
+
   // 设置当前 AI 配置的 HTTP 代理开关
   if (/^(\/|#)(开启|关闭)代理$/i.test(e.msg)) {
     if (!e.IsMaster) {
