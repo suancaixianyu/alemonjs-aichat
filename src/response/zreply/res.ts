@@ -1,3 +1,4 @@
+import { appendForwards } from "./forward";
 import {
   extractTextToolCalls,
   recoverCompletionTextToolCalls,
@@ -307,6 +308,8 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       }
     }
   }
+
+  rawMessage = await appendForwards(e, rawMessage, imgs, complexOutputIsOpen === "1");
 
   // 处理文件消息
   let fileBlocks = "";

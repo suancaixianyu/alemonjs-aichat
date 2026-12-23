@@ -1,3 +1,4 @@
+import { appendForwards } from "./forward";
 import { getMessageTimeString } from "@src/api/format";
 import { loadSkills } from "@src/api/loadSkill";
 import { buildUserPermissionPrompt } from "@src/api/user-permission";
@@ -710,6 +711,8 @@ export const buildUserMessage = async (
   }
 
   // =========================
+  rawMessage = await appendForwards(e, rawMessage, imgs, cfg.complexOutputIsOpen === "1");
+
   // 上传图片（单张失败不阻断整条消息）
   // =========================
   const imageurls = await Promise.all(

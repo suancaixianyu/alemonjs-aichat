@@ -10,6 +10,7 @@ const isPrivateEvent = (e: any) =>
 /** 去掉 @、表情和空白后是否没有文字、图片、文件，且不是引用回复 */
 export const isEmptyAtBotMessage = (e: any): boolean => {
   if (!e || isPrivateEvent(e) || !e.atBot) return false;
+  if (e.Platform === "onebot" && Array.isArray(e.value?.message) && e.value.message.some((s: any) => s?.type === "forward")) return false;
   if (e.reply) return false;
   if (e.tag === "NOTICE_GROUP_UPLOAD" || e.tag === "NOTICE_OFFLINE_FILE") return false;
   if (Array.isArray(e.MessageMedia) && e.MessageMedia.length > 0) return false;
