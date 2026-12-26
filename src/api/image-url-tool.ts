@@ -33,10 +33,18 @@ const resolveLocalImage = async (input: string) => {
     throw new Error("图片路径超出 alémonjs 主工程范围");
   }
 
+  // 生成图只用于聊天发送，不把文件内容作为视觉输入回传给模型。
+  const checkOutput = (file: string) => {
+    if (isWithinRoot(path.join(root, "public", "image_out"), file)) {
+      throw new Error("生成图片不能转换为模型输入，请使用画图工具返回的发送结果");
+    }
+  };
+  checkOutput(candidate);
   const target = await fs.realpath(candidate);
   if (!isWithinRoot(root, target)) {
     throw new Error("图片路径通过符号链接指向了主工程外部");
   }
+  checkOutput(target);
 
   const stat = await fs.stat(target);
   if (!stat.isFile()) throw new Error("图片路径不是文件");

@@ -1,3 +1,4 @@
+import { prepareGPTImage } from "@src/api/gpt-image-delivery";
 import {
   Events,
   Image,
@@ -1145,6 +1146,18 @@ export const CApiReply = async (
           }
 
           throwIfAITurnAborted(aiTurn.signal);
+          if (
+            functionName === "GPTGenerateImage" &&
+            e.Platform !== "scbbs" &&
+            typeof message?.sendToolResult !== "function" &&
+            Array.isArray(functionResult) &&
+            typeof functionResult[0]?.url === "string"
+          ) {
+            const delivery = await prepareGPTImage(functionResult[0].url, e, cfg.isOpenR18);
+            functionResult = "status" in delivery
+              ? delivery.status
+              : [{ type: "image", url: delivery.url }];
+          }
           if (typeof message?.sendToolResult === "function") {
             await message.sendToolResult(functionName, functionResult);
           } else if (

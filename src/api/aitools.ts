@@ -4482,7 +4482,7 @@ export const availableTools = {
               quality: quality as any,
               moderation: "low",
             });
-        console.log("GPT Image API 画图完成", response.data?.[0]);
+        console.log("GPT Image API 画图完成", response.data?.length);
         return {
           url: response.data?.[0]?.url,
           base64: response.data?.[0]?.b64_json,

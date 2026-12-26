@@ -50,3 +50,10 @@ test("Responses API 将工具图片内容转换为实际图片输入", () => {
     ],
   });
 });
+
+test("生成图禁止作为 Base64 模型输入", async () => {
+  await assert.rejects(
+    convertToImageUrlContent("public/image_out/123-abcd.png"),
+    /生成图片不能转换为模型输入/,
+  );
+});

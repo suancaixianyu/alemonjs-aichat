@@ -1,3 +1,4 @@
+import { prepareGPTImage } from "@src/api/gpt-image-delivery";
 import {
   Image,
   ImageFile,
@@ -366,6 +367,7 @@ export default onResponse(selects, async (e) => {
 
     const res = await availableTools.GPTGenerateImage({
       image_url: inputImageUrl,
+      size: "1360x2048",
       prompt: content.trim(),
     });
 
@@ -388,17 +390,12 @@ export default onResponse(selects, async (e) => {
         return;
       }
 
-      let r2Url = imageSource;
-      try {
-        const uploadedImgUrl = await uploadImageToR2(imageSource);
-        if (typeof uploadedImgUrl === "string" && uploadedImgUrl.trim()) {
-          r2Url = uploadedImgUrl;
-        } else {
-          console.warn("GPT画图上传R2未返回地址，改用原始图片");
-        }
-      } catch (err) {
-        console.error("GPT画图上传R2失败，改用原始图片:", err);
+      const delivery = await prepareGPTImage(imageSource, e, R18Switch, 2048);
+      if ("status" in delivery) {
+        await message.send(format(Text(delivery.status)));
+        return;
       }
+      const r2Url = delivery.url;
       const imageMessage = /^https?:\/\//i.test(r2Url)
         ? ImageURL(r2Url)
         : ImageFile(r2Url);
