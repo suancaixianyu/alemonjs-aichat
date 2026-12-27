@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { after, test } from "node:test";
+import { mock, test } from "node:test";
 import { registerExpose } from "alemonjs";
+
+// 加载工具声明时不连接真实 Redis。
+mock.module(new URL("../lib/redis.js", import.meta.url).href, { namedExports: { redis: {} } });
 
 // 覆盖 Aichat 侧新加的扫雷动作：minesweeper_start / minesweeper_exit。
 // 用一个假的咸鱼插件 provider 验证会话作用域注入与进度图片转发。
@@ -63,6 +66,7 @@ const otherProviderActions = Object.fromEntries(
   [...Object.values(otherGameActions), ...Object.values(gobangActions)].map((method) => [
     method,
     {
+      description: method,
       handler: (input) => {
         invocations.push([method, input]);
         return method.endsWith("Snapshot") || method === "sokobanLevels"
@@ -80,15 +84,18 @@ registerExpose("xianyu-plugin-test", [
     actions: {
       ...otherProviderActions,
       status: {
+        description: "获取游戏状态",
         handler: () => ({ protocol: XIANYU_GAME_PROTOCOL, games: [] }),
       },
       minesweeperSnapshot: {
+        description: "获取扫雷快照",
         handler: (input) => {
           invocations.push(["minesweeperSnapshot", input]);
           return null;
         },
       },
       minesweeperStart: {
+        description: "开始扫雷",
         handler: (input) => {
           invocations.push(["minesweeperStart", input]);
           if (input.difficulty === "地狱") {
@@ -104,6 +111,7 @@ registerExpose("xianyu-plugin-test", [
         },
       },
       minesweeperExit: {
+        description: "退出扫雷",
         handler: (input) => {
           invocations.push(["minesweeperExit", input]);
           return { ok: true, ended: true };
@@ -321,19 +329,4 @@ test("缺少 guid 时拒绝扫雷操作", async () => {
   const result = await useXianyuGameTool({ action: "minesweeper_start" });
   assert.equal(result.ok, false);
   assert.match(result.error, /guid/);
-});
-
-// alemonjs 运行时会在进程里保留常驻句柄，无法靠事件循环自然退出，
-// 所以这里显式退出；node:test 的进程内 runner 不会同步 process.exitCode，
-// 于是直接标记 stdout 里出现的 TAP 失败结果，任何失败都返回非 0。
-let failedTest = false;
-const write = process.stdout.write.bind(process.stdout);
-process.stdout.write = (chunk, ...rest) => {
-  const text = typeof chunk === "string" ? chunk : String(chunk ?? "");
-  if (/^(not ok |✖ )/m.test(text)) failedTest = true;
-  return write(chunk, ...rest);
-};
-
-after(() => {
-  setImmediate(() => process.exit(failedTest ? 1 : 0));
 });

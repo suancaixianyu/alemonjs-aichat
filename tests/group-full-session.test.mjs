@@ -20,6 +20,7 @@ mock.module(moduleUrl("api/tool-message-content"), { namedExports: {
 } });
 mock.module(moduleUrl("api/openaiProxy"), { namedExports: { getOpenAIProxyFetch: () => undefined } });
 mock.module(moduleUrl("response/zreply/rapi"), { namedExports: { requestRapiCompletion: async () => ({}) } });
+mock.module(moduleUrl("api/gemini"), { namedExports: { requestGeminiCompletion: async () => ({}) } });
 mock.module("openai", { defaultExport: class {
   chat = { completions: { create: async (params) => {
     reviews++;
@@ -66,4 +67,12 @@ test("同一群主人、群友交替调用时重新设置权限；群友禁止�
   assert.deepEqual(replies.at(-1), ["reject", "reject", "reject"]);
   await controller.handleMessage({ ...event, IsMaster: true }, async () => {});
   assert.deepEqual(replies.at(-1), ["always", "always", "always"]);
+});
+
+test("OpenCode 审核未返回布尔结果时拒绝执行并单独提示接口异常", async () => {
+  approved = "false";
+  const messages = [];
+  await controller.handleMessage(event, async (text) => messages.push(text));
+  assert.deepEqual(replies.at(-1), ["reject", "reject", "reject"]);
+  assert.equal(messages.filter((text) => text.includes("无需重新授权")).length, 1);
 });

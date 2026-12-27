@@ -5,11 +5,11 @@ import redisClient from "@src/config";
 import { getAiChatConfigValue } from "@src/config/app";
 import { getOpenAIProxyFetch } from "./openaiProxy";
 import { PROCESS_INSTANCE_ID } from "./runtime-instance";
-import { buildUserPermissionPrompt } from "./user-permission";
+import { annotatePermissionBoundary, buildUserPermissionPrompt } from "./user-permission";
+import { parseSessionPermission, sessionPermissionKey } from "./group-full-access";
 import { requestRapiCompletion } from "@src/response/zreply/rapi";
 import { requestGeminiCompletion } from "./gemini";
 import { createOriginOutput, createSubAgentDelivery, type DirectTarget } from "./sub-agent-delivery";
-import { bindOwnerPrivateToolCall } from "./owner-private";
 import { createSubAgentProgress, type SubAgentProgressEvent } from "./sub-agent-progress";
 import { getDeepThoughtReasoning } from "./deep-thought";
 
@@ -189,25 +189,14 @@ const truncateText = (text: string, maxLength: number) => {
 
 const buildSubAgentSystemPrompt = async (ctx: SubAgentContext) => {
   const agentEnabled = (await redisClient.getAgentSwitch(ctx.guid)) === "1";
-  const opencodePermission = String(
-    (await redisClient.redis.get(
-      `ai:third_party_tool:permission:${ctx.guid}`,
-    )) || "",
-  );
+  const mode = await redisClient.redis.get(sessionPermissionKey(ctx.guid));
   const permissionPrompt = buildUserPermissionPrompt({
     isMaster: ctx.isMaster,
     isAdmin: false,
     isPrivate: ctx.isPrivate,
     agentEnabled,
     opencodeActive: false,
-    opencodePermission:
-      opencodePermission === "full"
-        ? "full"
-        : opencodePermission === "auto"
-          ? "auto"
-          : opencodePermission === "manual"
-            ? "manual"
-            : "readonly",
+    opencodePermission: parseSessionPermission(mode) ?? "readonly",
   });
   return `你是主AI派出的后台子agent，负责独立完成主AI交办的任务。系统会展示执行阶段、工具名与耗时，不展示工具参数或思考原文。最终报告会回传给主AI，并可能转告用户。
 
@@ -228,12 +217,7 @@ const dispatchSubAgentToolCall = async (
   toolCall: any,
   ctx: SubAgentContext,
 ): Promise<any> => {
-  const {
-    availableTools,
-    assertAgentToolAccess,
-    assertGroupFullToolAccess,
-    removePublicIpFromToolArguments,
-  } = await loadAitools();
+  const { availableTools, bindToolCallPermissions } = await loadAitools();
   const functionName = String(toolCall?.function?.name || "").trim();
   let functionArgs: any = {};
   try {
@@ -246,39 +230,14 @@ const dispatchSubAgentToolCall = async (
   }
 
   try {
-    if ((await redisClient.getToolStatus(ctx.guid, functionName)) === "1") {
-      return { ok: false, error: `工具被禁用：${functionName}` };
-    }
-    // 与主对话相同：完全访问群的非主人身份保留“仅主人”边界
-    const event = { guid: ctx.guid, IsMaster: ctx.isMaster, name: ctx.isPrivate ? "private.message.create" : "message.create", UserId: ctx.userID, Platform: ctx.platform, __background: true };
-    const groupFullAccess = await assertGroupFullToolAccess(
-      event,
-      functionName,
-      functionArgs,
-    );
-    const toolGuid = await assertAgentToolAccess(
-      functionName,
-      ctx.guid,
-      functionArgs?.scope,
-      ctx.isMaster,
-      groupFullAccess,
-      ctx.isPrivate,
-    );
-    if (functionArgs && typeof functionArgs === "object") {
-      functionArgs.isMaster = ctx.isMaster;
-      functionArgs.groupFullAccess = groupFullAccess;
-      functionArgs.guid = toolGuid;
-      if (
-        functionName === "RunServerCommand" ||
-        groupFullAccess ||
-        functionArgs.scope === "public" ||
-        functionArgs.scope === "root"
-      ) {
-        functionArgs.reviewGuid = ctx.guid;
-      }
-    }
-    await bindOwnerPrivateToolCall(event, functionName, functionArgs);
-    removePublicIpFromToolArguments(functionName, functionArgs, ctx.isMaster);
+    await bindToolCallPermissions({
+      guid: ctx.guid,
+      IsMaster: ctx.isMaster,
+      name: ctx.isPrivate ? "private.message.create" : "message.create",
+      UserId: ctx.userID,
+      Platform: ctx.platform,
+      __background: true,
+    }, functionName, functionArgs);
     if (functionName === "ScheduleAITask" && functionArgs) {
       functionArgs.userID = ctx.userID;
       functionArgs.platform = ctx.platform;
@@ -519,7 +478,7 @@ const runSubAgentLoop = async (
         const displayName = toolDefs.some((tool) => tool.function?.name === name) ? name : "未知工具";
         await reportProgress({ type: "tool_start", round, tool: displayName });
         const toolStartedAt = Date.now();
-        const result = await dispatchSubAgentToolCall(toolCall, ctx);
+        const result = annotatePermissionBoundary(await dispatchSubAgentToolCall(toolCall, ctx));
         executedTools += 1;
         await reportProgress({ type: "tool_finish", round, tool: displayName, durationMs: Date.now() - toolStartedAt,
           success: result?.ok !== false && result?.success !== false && result?.allowed !== false && result?.permissionDenied !== true && !result?.error });

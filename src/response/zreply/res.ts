@@ -24,9 +24,7 @@ import { getGroupTimeString, getMessageTimeString } from "@src/api/format";
 import {
   availableTools,
   removePublicIpFromOutput,
-  removePublicIpFromToolArguments,
-  assertAgentToolAccess,
-  assertGroupFullToolAccess,
+  bindToolCallPermissions,
   tools,
 } from "@src/api/aitools";
 import { loadSkills } from "@src/api/loadSkill";
@@ -51,7 +49,7 @@ import {
   TOOL_SEARCH_USAGE_PROMPT,
   createTurnToolState,
 } from "@src/api/tool-search";
-import { bindOwnerPrivateToolCall, isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from "@src/api/owner-private";
+import { isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from "@src/api/owner-private";
 
 const value = getAiChatConfigValue();
 
@@ -660,51 +658,10 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
           };
         } else {
           try {
-            const groupFullAccess = await assertGroupFullToolAccess(e, functionName, functionArgs);
-            const toolGuid = await assertAgentToolAccess(
-              functionName,
-              e.guid,
-              functionArgs?.scope,
-              e.IsMaster === true,
-              groupFullAccess,
-              isOwnerPrivateEvent(e),
-            );
-            if (
-              (await redisClient.getToolStatus(e.guid, functionName)) === "1"
-            ) {
-              console.error(`工具被禁用：${functionName}`);
-              functionResult = {
-                ok: false,
-                error: `工具被禁用：${functionName}`,
-              };
-            } else {
-              // 覆盖式注入主人权限标识（alemonjs 框架的 e.IsMaster），防止模型伪造参数；主人执行指令无需审核
-              if (functionArgs && typeof functionArgs === "object") {
-                functionArgs.isMaster = e.IsMaster === true;
-                functionArgs.groupFullAccess = groupFullAccess;
-              }
-              await bindOwnerPrivateToolCall(e, functionName, functionArgs);
-              // 公共知识库仅映射工作目录；审核配置仍绑定真实会话。
-              if (functionArgs && typeof functionArgs === "object") {
-                functionArgs.guid = toolGuid;
-                if (
-                  functionName === "RunServerCommand" ||
-                  groupFullAccess ||
-                  functionArgs.scope === "public" ||
-                  functionArgs.scope === "root"
-                ) {
-                  functionArgs.reviewGuid = e.guid;
-                }
-              }
-              removePublicIpFromToolArguments(
-                functionName,
-                functionArgs,
-                e.IsMaster === true,
-              );
-              functionResult = await functionToCall(functionArgs);
-              await redactSavedCredentialContext(functionName, functionArgs, functionResult, [messages, responseMessage, usermessage], redisClient, e.guid);
-              await turnTools.afterToolExecuted(functionName, functionResult);
-            }
+            await bindToolCallPermissions(e, functionName, functionArgs);
+            functionResult = await functionToCall(functionArgs);
+            await redactSavedCredentialContext(functionName, functionArgs, functionResult, [messages, responseMessage, usermessage], redisClient, e.guid);
+            await turnTools.afterToolExecuted(functionName, functionResult);
           } catch (err: any) {
             console.error(`工具执行失败：${functionName}`, err);
             functionResult = {

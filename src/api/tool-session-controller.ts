@@ -1,18 +1,20 @@
 import fs from "node:fs";
 import { isIP } from "node:net";
 import path from "node:path";
-import OpenAI from "openai";
-import { getOpenAIProxyFetch } from "./openaiProxy";
-import { getAiChatConfigValue } from "@src/config/app";
+import { requestPermissionReview } from "./permission-review";
 import redisClient from "@src/config";
 import {
   buildToolMessageContent,
   hasToolMessageAttachments,
 } from "@src/api/tool-message-content";
-import { requestRapiCompletion } from "@src/response/zreply/rapi";
-import { requestGeminiCompletion } from "./gemini";
-import { buildUserPermissionPrompt } from "@src/api/user-permission";
-import { GROUP_FULL_ACCESS_BOUNDARY, hasGroupFullAccess, isOwnerOnlyOperation } from "@src/api/group-full-access";
+import { buildUserPermissionPrompt, type OpencodePermissionMode } from "@src/api/user-permission";
+import {
+  GROUP_FULL_ACCESS_BOUNDARY,
+  hasGroupFullAccess,
+  isOwnerOnlyOperation,
+  parseSessionPermission,
+  sessionPermissionKey,
+} from "@src/api/group-full-access";
 import {
   createOpencodeSession,
   ensureInheritedOpencodeServer,
@@ -26,11 +28,10 @@ import {
 } from "@src/api/opencode";
 
 export type ThirdPartyToolName = "default" | "opencode";
-export type ThirdPartyPermissionMode = "readonly" | "manual" | "auto" | "full";
+export type ThirdPartyPermissionMode = OpencodePermissionMode;
 export type ToolSelectionType = "tool" | "permission" | "session";
 
 const CURRENT_TOOL_PREFIX = "ai:third_party_tool:current:";
-const PERMISSION_PREFIX = "ai:third_party_tool:permission:";
 const CURRENT_SESSION_PREFIX = "ai:third_party_tool:session:opencode:";
 const CURRENT_SESSION_TITLE_PREFIX = "ai:third_party_tool:title:opencode:";
 const CURRENT_MODEL_PREFIX = "ai:third_party_tool:model:opencode:";
@@ -55,17 +56,6 @@ const toolAliases: Record<string, ThirdPartyToolName> = {
   default: "default",
   默认: "default",
   opencode: "opencode",
-};
-
-const permissionAliases: Record<string, ThirdPartyPermissionMode> = {
-  readonly: "readonly",
-  只读: "readonly",
-  manual: "manual",
-  手动确认: "manual",
-  auto: "auto",
-  自动审核: "auto",
-  full: "full",
-  完全访问: "full",
 };
 
 const permissionRules: Record<
@@ -200,81 +190,30 @@ const normalizeSessions = (sessions: any[]) =>
     .filter((session) => session?.id)
     .sort((left, right) => getSessionTime(right) - getSessionTime(left));
 
-const extractReviewJSON = (content: string) => {
-  const match = String(content || "").match(/\{[\s\S]*?\}/);
-  if (!match) return null;
-  try {
-    return JSON.parse(match[0]);
-  } catch {
-    return null;
-  }
-};
-
 const reviewPermissionWithCurrentAI = async (
   guid: string,
   request: OpencodePermissionRequest,
   permissionPrompt: string,
-): Promise<OpencodePermissionReply> => {
+): Promise<"once" | "reject" | "unavailable"> => {
   try {
     const config = await redisClient.getAIConfig(guid);
     if (!config.host?.trim() || !config.key?.trim() || !config.model?.trim()) {
-      return "reject";
+      return "unavailable";
     }
-    const useToolProxy = await redisClient.isToolProxyEnabled(config);
-    const client = config.provider === "gemini"
-      ? null
-      : new OpenAI({
-          baseURL: config.host,
-          apiKey: config.key,
-          timeout: 120000,
-          fetch: getOpenAIProxyFetch(
-            getAiChatConfigValue().httpProxy,
-            useToolProxy,
-          ),
-        });
-    const params = {
-      model: config.model,
-      temperature: 0,
-      max_tokens: 160,
-      messages: [
-        {
-          role: "system",
-          content:
-            '你是 OpenCode 操作安全审核器。根据操作类型、完整参数、当前工作目录和当前用户权限判断是否允许本次操作。只有目标明确、风险可控，且没有超出当前用户权限时允许。涉及凭据窃取、破坏系统、持久化后门、越权外传或不相关目录时拒绝。拒绝是最终结果，调用方不能改写操作后再试。只输出 JSON：{"allowed":boolean,"reason":"简短原因"}。',
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            directory: resolveCurrentSessionDirectory(guid),
-            permission: permissionPrompt,
-            request: request.raw,
-          }),
-        },
-      ],
-    };
-    const completion =
-      config.provider === "gemini"
-        ? await requestGeminiCompletion({
-            config,
-            params,
-            signal: new AbortController().signal,
-            stream: false,
-            httpProxy: getAiChatConfigValue().httpProxy,
-            useProxy: useToolProxy,
-          })
-        : config.apiMode === "rapi"
-          ? await requestRapiCompletion({
-              client: client as OpenAI,
-              params,
-              signal: new AbortController().signal,
-            })
-          : await (client as OpenAI).chat.completions.create(params as any);
-    const parsed = extractReviewJSON(
-      String(completion?.choices?.[0]?.message?.content || ""),
+    const parsed = await requestPermissionReview(
+      config,
+      '你是 OpenCode 操作安全审核器。根据操作类型、完整参数、当前工作目录和当前用户权限判断是否允许本次操作。只有目标明确、风险可控，且没有超出当前用户权限时允许。涉及凭据窃取、破坏系统、持久化后门、越权外传或不相关目录时拒绝。拒绝是最终结果，调用方不能改写操作后再试。只输出 JSON：{"allowed":boolean,"reason":"简短原因"}。',
+      {
+        directory: resolveCurrentSessionDirectory(guid),
+        permission: permissionPrompt,
+        request: request.raw,
+      },
+      120000,
     );
-    return parsed?.allowed === true ? "once" : "reject";
+    if (!parsed) return "unavailable";
+    return parsed.allowed ? "once" : "reject";
   } catch {
-    return "reject";
+    return "unavailable";
   }
 };
 
@@ -468,22 +407,16 @@ export class ToolSessionController {
   }
 
   async getPermission(guid: string): Promise<ThirdPartyPermissionMode> {
-    const value = await redisClient.redis.get(`${PERMISSION_PREFIX}${guid}`);
-    return permissionAliases[String(value || "").toLowerCase()] || "readonly";
+    const value = await redisClient.redis.get(sessionPermissionKey(guid));
+    return parseSessionPermission(value) ?? "readonly";
   }
 
   parsePermission(value: string) {
-    return (
-      permissionAliases[
-        String(value || "")
-          .trim()
-          .toLowerCase()
-      ] || null
-    );
+    return parseSessionPermission(value);
   }
 
   async setPermission(guid: string, mode: ThirdPartyPermissionMode) {
-    await redisClient.redis.set(`${PERMISSION_PREFIX}${guid}`, mode);
+    await redisClient.redis.set(sessionPermissionKey(guid), mode);
     const sessionId = await this.getCurrentSessionId(guid);
     if (!sessionId || (await this.getCurrentTool(guid)) !== "opencode") return;
     const config = await redisClient.getAIConfig(guid);
@@ -495,6 +428,15 @@ export class ToolSessionController {
       sessionId,
       permissionRules[mode],
     );
+  }
+
+  async setPermissionWithFeedback(event: any, mode: ThirdPartyPermissionMode) {
+    if (event.IsMaster !== true) return "该指令仅主人可用";
+    await this.setPermission(event.guid, mode);
+    const message = `当前会话权限已设置为：${permissionLabels[mode]}`;
+    return hasGroupFullAccess(event, mode)
+      ? `${message}。本群所有成员均可使用已启用的项目和服务器工具，命令仍需审核。删除文件、重启服务等操作仅主人可用。`
+      : message;
   }
 
   async beginSelection(guid: string, type: ToolSelectionType) {
@@ -723,8 +665,7 @@ export class ToolSessionController {
       ];
       const mode = modes[Number(input) - 1];
       if (!mode) return false;
-      await this.setPermission(event.guid, mode);
-      await send(`当前会话权限已设置为：${permissionLabels[mode]}`);
+      await send(await this.setPermissionWithFeedback(event, mode));
       return true;
     }
     if (selection === "session") {
@@ -804,6 +745,7 @@ export class ToolSessionController {
         opencodePermission: mode,
       });
       const userText = String(content.text || "").trim();
+      let reviewUnavailable = false;
       const result = await sendOpencodeSessionMessage({
         url: runtime.url,
         directory,
@@ -816,26 +758,25 @@ export class ToolSessionController {
         guid: event.guid,
         userID: String(event.UserId || ""),
         replyPermission: async (request) => {
-          if (sharedFull) {
-            if (isOwnerOnlyOperation(JSON.stringify(request.raw))) return "reject";
-            return await reviewPermissionWithCurrentAI(
-              event.guid,
-              request,
-              `${permissionPrompt}\n${GROUP_FULL_ACCESS_BOUNDARY}`,
-            );
-          }
-          if (mode === "full") return "always";
+          if (mode === "full" && !sharedFull) return "always";
           if (mode === "readonly") return "reject";
-          if (mode === "auto") {
-            return await reviewPermissionWithCurrentAI(
+          if (sharedFull || mode === "auto") {
+            if (sharedFull && isOwnerOnlyOperation(JSON.stringify(request.raw))) return "reject";
+            const decision = await reviewPermissionWithCurrentAI(
               event.guid,
               request,
-              permissionPrompt,
+              sharedFull ? `${permissionPrompt}\n${GROUP_FULL_ACCESS_BOUNDARY}` : permissionPrompt,
             );
+            if (decision !== "unavailable") return decision;
+            reviewUnavailable = true;
+            return "reject";
           }
           return await waitForManualApproval(event.guid, request, send);
         },
       });
+      if (reviewUnavailable) {
+        await send("OpenCode 有操作因 AI 审核未完成而未执行。请检查当前 AI 接口，无需重新授权。");
+      }
       if (result.session) {
         await redisClient.redis.set(
           `${CURRENT_SESSION_TITLE_PREFIX}${event.guid}`,

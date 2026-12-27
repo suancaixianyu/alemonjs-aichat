@@ -45,9 +45,8 @@ mock.module(url("api/aitools"), { namedExports: {
     assert.equal(args.isMaster, true);
     return { success: true, output: `token=${secret}` };
   } },
-  assertAgentToolAccess: async (_name, guid) => guid,
-  assertGroupFullToolAccess: async () => false,
-  removePublicIpFromToolArguments: () => {}, removePublicIpFromOutput: (text) => text,
+  bindToolCallPermissions: (await import(url("api/owner-private"))).bindOwnerPrivateToolCall,
+  removePublicIpFromOutput: (text) => text,
 } });
 const actualDelivery = await import(url("api/sub-agent-delivery"));
 mock.module(url("api/sub-agent-delivery"), { namedExports: { ...actualDelivery,

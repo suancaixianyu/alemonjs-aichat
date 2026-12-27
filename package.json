@@ -12,7 +12,7 @@
     "test:file": "npm run build && node --experimental-test-module-mocks --test tests/file-message.test.mjs tests/send-chat-file.test.mjs tests/document-reader.test.mjs",
     "test:panel-web": "npm run build && node --experimental-test-module-mocks --test tests/panel-web.test.mjs",
     "test:speech": "npm run build && node --experimental-test-module-mocks --test tests/speech.test.mjs tests/speech-config.test.mjs",
-    "test:xianyu-game": "npm run build && node tests/xianyu-game-tool.test.mjs",
+    "test:xianyu-game": "npm run build && node --experimental-test-module-mocks --test --test-force-exit tests/xianyu-game-tool.test.mjs",
     "test:tool-search": "npm run build && node --experimental-test-module-mocks --test --test-force-exit tests/tool-search.test.mjs",
     "test:codex": "npm run build && node --experimental-test-module-mocks --test tests/codex.test.mjs tests/codex-sessions.test.mjs",
     "test:context": "npm run build && node --experimental-test-module-mocks --test tests/chat-context.test.mjs",

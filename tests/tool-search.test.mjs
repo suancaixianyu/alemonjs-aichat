@@ -80,9 +80,9 @@ test("空/全部 列出所有工具简介，不加载 schema，关闭工具标�
   }
 });
 
-test("search_tools 每轮最多 3 次，第 4 次直接拒绝", () => {
+test("search_tools 自定义为每轮 3 次时，第 4 次直接拒绝", () => {
   const loaded = new Set();
-  const run = ts.createSearchToolRunner({ allTools: tools, availableNames: allNames, loadedToolNames: loaded });
+  const run = ts.createSearchToolRunner({ allTools: tools, availableNames: allNames, loadedToolNames: loaded, limit: 3 });
   for (let i = 0; i < 3; i++) assert.equal(run({ query: "定时" }).ok, true);
   const fourth = run({ query: "画图" });
   assert.equal(fourth.ok, false);
@@ -180,7 +180,10 @@ test("共享回合状态（capi/res 共用）：搜索加载持久化、上限�
   assert.equal(state.getTurnTools().at(-1).function.name, "ScheduleAITask");
   const codex = (await state.runSearchTools({ query: "codex" })).tools.find((t) => t.name === "RunCodex");
   assert.equal(codex.available, false);
-  await state.runSearchTools({ query: "画图" });
+  assert.equal(ts.SEARCH_TOOL_LIMIT_PER_TURN, 20);
+  for (let i = 2; i < ts.SEARCH_TOOL_LIMIT_PER_TURN; i++) {
+    assert.equal((await state.runSearchTools({ query: "画图" })).ok, true);
+  }
   assert.equal((await state.runSearchTools({ query: "画图" })).error, ts.SEARCH_LIMIT_MESSAGE);
   await state.afterToolExecuted("SubAgent", { ok: true });
   await state.afterToolExecuted("MemoryOperation", { ok: false });

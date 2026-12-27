@@ -1,5 +1,6 @@
 import { Text } from "alemonjs";
 import { toolSessionController } from "@src/api/tool-session-controller";
+import { SESSION_PERMISSION_COMMAND } from "@src/api/group-full-access";
 import { useMessage } from "@src/utils/command-message";
 
 const selects = onSelects(["message.create", "private.message.create"]);
@@ -44,12 +45,10 @@ export default onResponse(selects, async (event, next) => {
       return;
     }
 
-    const permissionMatch = input.match(
-      /^(#|\/)(?:修改|设置)权限(?:\s*(只读|手动确认|自动审核|完全访问))?$/i,
-    );
+    const permissionMatch = input.match(SESSION_PERMISSION_COMMAND);
     if (permissionMatch) {
       if (!(await requireMaster(event, send))) return;
-      const requested = permissionMatch[2];
+      const requested = permissionMatch[1];
       if (!requested) {
         const status = await toolSessionController.getStatus(event.guid);
         await toolSessionController.beginSelection(event.guid, "permission");
@@ -63,9 +62,7 @@ export default onResponse(selects, async (event, next) => {
         await send("不支持该权限模式");
         return;
       }
-      await toolSessionController.setPermission(event.guid, permission);
-      const status = await toolSessionController.getStatus(event.guid);
-      await send(`当前会话权限已设置为：${status.permissionLabel}`);
+      await send(await toolSessionController.setPermissionWithFeedback(event, permission));
       return;
     }
 

@@ -4,6 +4,7 @@ import { useMessage } from "@src/utils/command-message";
 import { log } from "console";
 import { getAiChatConfigValue } from "@src/config/app";
 import { getLockedAIMessage, resolveAISelection } from "@src/api/ai-lock";
+import { AGENT_SWITCH_COMMAND, hasGroupFullAccess, sessionPermissionKey } from "@src/api/group-full-access";
 import {
   fetchProviderModels,
   formatModelListMessage,
@@ -1586,24 +1587,21 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制 agent 和服务器管理工具权限
-  if (/(\/|#)(开启|关闭)agent$/i.test(e.msg)) {
-    if (!e.IsMaster) {
+  const agentSwitch = e.msg.match(AGENT_SWITCH_COMMAND);
+  if (agentSwitch) {
+    if (e.IsMaster !== true) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)agent$/i);
-    if (!match) return;
-    const enable = match[2] === "开启";
+    const enable = agentSwitch[1] === "开启";
+    const mode = await redisClient.redis.get(sessionPermissionKey(e.guid));
     await redisClient.setAgentSwitch(e.guid, enable);
-    await message.send(
-      format(
-        Text(
-          enable
-            ? "已开启当前会话的 agent 和服务器管理工具"
-            : "已关闭当前会话的 agent 和服务器管理工具，仍可列出、搜索和读取项目",
-        ),
-      ),
-    );
+    const shared = hasGroupFullAccess(e, mode || "");
+    const notice = shared
+      ? "本群完全访问仍生效，普通成员可使用已授权的工具。" +
+        (enable ? "" : "如需撤销，请发送 #设置权限 自动审核。")
+      : "";
+    await message.send(format(Text(`已${agentSwitch[1]}当前会话的 Agent。${notice}`)));
     return;
   }
 

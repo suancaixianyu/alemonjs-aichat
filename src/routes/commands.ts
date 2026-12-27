@@ -1,6 +1,7 @@
 import { defineRouter, lazy } from "alemonjs";
 import { Regular } from "alemonjs/utils";
 import { HELP_COMMAND_PATTERN } from "@src/utils/help-menu";
+import { AGENT_SWITCH_COMMAND, SESSION_PERMISSION_COMMAND } from "@src/api/group-full-access";
 import {
   COMMAND_OUTPUT_CAPTURE,
   resolveCommandOutput,
@@ -119,7 +120,7 @@ export const commandChildren = [
   {
     regular: Regular.or(
       /^(#|\/)切换工具(?:\s*(?:opencode|默认))?$/i,
-      /^(#|\/)(?:修改|设置)权限(?:\s*(?:只读|手动确认|自动审核|完全访问))?$/i,
+      SESSION_PERMISSION_COMMAND,
       /^(#|\/)new$/i,
       /^(#|\/)会话列表$/i,
       /^(#|\/)models$/i,
@@ -177,7 +178,7 @@ export const commandChildren = [
       /(\/|#)(开启|关闭)工具调用内容$/i,
       /(\/|#)测试$/i,
       /(\/|#)设置渲染精度\s*(中|高|超高)$/i,
-      /(\/|#)(开启|关闭)agent$/i,
+      AGENT_SWITCH_COMMAND,
       /(\/|#)设置心跳\s+(.+)$/i,
       /(\/|#)关闭心跳$/i,
       /(\/|#)开启随机心跳$/i,

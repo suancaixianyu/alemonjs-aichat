@@ -6,7 +6,9 @@ import OpenAi, { toFile } from "openai";
 import { loadSkillDetail } from "./loadSkill";
 import help from "@src/data/help.json";
 import redisClient from "../config";
-import { GROUP_FULL_ACCESS_BOUNDARY, hasGroupFullAccess, isOwnerOnlyOperation } from "./group-full-access";
+import { bindOwnerPrivateToolCall } from "./owner-private";
+import { requestPermissionReview } from "./permission-review";
+import { GROUP_FULL_ACCESS_BOUNDARY, hasGroupFullAccess, isOwnerOnlyOperation, sessionPermissionKey } from "./group-full-access";
 import { isNonVisionModel } from "../response/zreply/getChatConfig";
 import { isPrivateIP, validateURL } from "./security";
 import { spawn } from "child_process";
@@ -470,7 +472,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "AgentCreateWorkspace",
       description:
-        "在当前会话 guid 对应的 public/ 下创建 AI agent 工作目录。agent 权限需先由主人使用 #开启agent 开启。",
+        "在当前会话 guid 对应的 public/ 下创建 AI agent 工作目录。按本轮会话 agent 和群完全访问权限判断。",
       parameters: {
         type: "object",
         properties: {
@@ -488,7 +490,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "AgentCloneRepository",
       description:
-        "将公开 http/https Git 仓库克隆到 public/{guid}/ 作为 AI 知识库（受限 git clone，默认 knowledge/{仓库名}）。主人需完整 Git 操作（含 SSH 克隆）时用 AgentProjectCommand 的 run。",
+        "将公开 http/https Git 仓库克隆到 public/{guid}/ 作为 AI 知识库（受限 git clone，默认 knowledge/{仓库名}）。已获完整 Git 权限时，SSH 克隆等操作请用 AgentProjectCommand 的 run。",
       parameters: {
         type: "object",
         properties: {
@@ -525,7 +527,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "AgentReviewProjectCommand",
       description:
-        "审核将在 public/{guid}/ 工作目录中执行的项目命令是否安全。主人可执行完整 Git 命令并跳过 AI 审核；其他命令和普通用户沿用本地规则及 AI 审查。主人身份由框架判定。",
+        "审核将在 public/{guid}/ 工作目录中执行的项目命令是否安全。群完全访问成员可审核完整 Git 和项目命令，删除和停止服务等操作仍仅主人可用。以本轮框架权限为准。",
       parameters: {
         type: "object",
         properties: {
@@ -544,11 +546,6 @@ export const tools: ChatCompletionTool[] = [
               "可选。命令执行目录，必须是 public/{guid}/ 下的相对路径，默认为 .",
             default: ".",
           },
-          reviewGuid: {
-            type: "string",
-            description:
-              "可选。当前聊天或当前 AI 配置对应的 guid；不传时会尝试使用全局 AI 配置做二次审查",
-          },
         },
         required: ["guid", "command"],
       },
@@ -559,7 +556,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "RunServerCommand",
       description:
-        "在机器人进程所在的真实系统执行命令、管理文件和服务、安装软件、部署项目，也可通过 SSH 管理主人授权的远端。主人私聊完整访问无需开启 agent，也不额外要求确认码；其他会话沿用原权限。执行前先检查实际主机、用户、系统、工作目录和 PATH；command not found 时先定位工具安装路径，不要直接认定缺软件或处于沙盒。每次调用新建 Shell，cd/export/交互式 SSH 不会跨调用保留；使用 workingDirectory、明确加载环境或 ssh 主机 '远程命令'。不要输出全部环境变量。凭据使用 credentialEnv 注入，命令只引用变量，不拼接密码。身份由框架注入，不能伪造。删除、重启按主人明确指定的操作和目标执行。",
+        "在机器人进程所在的真实系统执行命令、管理文件和服务、安装软件、部署项目，也可通过 SSH 管理主人授权的远端。群完全访问成员可在服务器目录执行通过审核的命令。主人私聊无需开启 agent 或确认码。执行前先检查实际主机、用户、系统、工作目录和 PATH；command not found 时先定位工具安装路径，不要直接认定缺软件或处于沙盒。每次调用新建 Shell，cd/export/交互式 SSH 不会跨调用保留；使用 workingDirectory、明确加载环境或 ssh 主机 '远程命令'。不要输出全部环境变量。凭据使用 credentialEnv 注入，命令只引用变量，不拼接密码。身份由框架注入，不能伪造。删除、重启按主人明确指定的操作和目标执行。",
       parameters: {
         type: "object",
         properties: {
@@ -581,12 +578,7 @@ export const tools: ChatCompletionTool[] = [
           workingDirectory: {
             type: "string",
             description:
-              "可选。服务器上的执行目录；主人开启 agent 后可使用 /root 等任意绝对目录，普通用户仍只能使用项目目录。默认为服务进程当前目录",
-          },
-          reviewGuid: {
-            type: "string",
-            description:
-              "必填。传入当前群号，也就是系统提示词里的“当前群号(reviewGuid)”；私聊时也传当前会话的群号/guid。用于读取当前群 AI 配置并执行 AI 自动审核，不是 public/{guid} 项目工作目录ID。",
+              "可选。服务器上的执行目录；群完全访问成员和获授权的主人可使用 /root 等绝对目录，其他用户限项目目录。默认为服务进程当前目录",
           },
           timeoutSeconds: {
             type: "number",
@@ -594,7 +586,7 @@ export const tools: ChatCompletionTool[] = [
             default: 120,
           },
         },
-        required: ["command", "reviewGuid"],
+        required: ["command"],
       },
     },
   },
@@ -603,7 +595,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "AgentGitOperation",
       description:
-        "在 public/{guid}/ 的 Git 仓库查看当前分支、分支列表、远端列表或切换到已有分支。主人要 commit/push/pull/merge/rebase/reset/tag/stash 等完整操作时用 AgentProjectCommand 的 run；普通用户仍受原有 Git 限制。",
+        "在 public/{guid}/ 的 Git 仓库查看当前分支、分支列表、远端列表或切换到已有分支。主人或群完全访问成员需要提交、推送、拉取、合并时用 AgentProjectCommand 的 run。",
       parameters: {
         type: "object",
         properties: {
@@ -649,7 +641,7 @@ export const tools: ChatCompletionTool[] = [
     function: {
       name: "AgentProjectCommand",
       description:
-        "在 public/{guid}/ 工作目录内执行项目操作：环境检测、命令执行、解压缩、重命名、创建目录。run 会自动审查命令；框架确认是主人时允许完整 Git 子命令和参数（含提交、推送、拉取、合并、重置、SSH 克隆），免 AI 审核。Git 按参数直接执行、每次一条、不经 shell。普通用户和其他命令沿用原有限制。本环境请用 npm/npx（或 pnpm/bun），不要调用 yarn。",
+        "在 public/{guid}/ 工作目录内执行项目操作：环境检测、命令执行、解压缩、重命名、创建目录。run 会自动审查命令；主人和群完全访问成员可用完整 Git（含提交、推送、拉取、合并、SSH 克隆），群成员仍需审核，删除等操作仅主人可用。Git 按参数直接执行、每次一条、不经 shell。本环境请用 npm/npx（或 pnpm/bun），不要调用 yarn。",
       parameters: {
         type: "object",
         properties: {
@@ -672,12 +664,7 @@ export const tools: ChatCompletionTool[] = [
           command: {
             type: "string",
             description:
-              "action=run 时必填。主人可传入完整 git 命令，例如 git add -A、git commit -m '更新说明'、git push origin main；其他情况仅允许受限项目命令（包管理请用 npm/npx，不要用 yarn）。",
-          },
-          reviewGuid: {
-            type: "string",
-            description:
-              "可选。当前聊天或当前 AI 配置对应的 guid；用于自动审查 run 命令",
+              "action=run 时必填。主人和群完全访问成员可传入完整 git 命令，例如 git add -A、git commit -m '更新说明'、git push origin main；其他情况仅允许受限项目命令（包管理请用 npm/npx，不要用 yarn）。",
           },
           archivePath: {
             type: "string",
@@ -1859,14 +1846,14 @@ for (const tool of tools) {
       enum: ["session", "public", "root"],
       default: "session",
       description:
-        "session（默认）当前会话项目；public 为共享 public/knowledge/；root 为服务器 /root（Windows 为盘根）。主人私聊直接可用，其他会话按原权限及 agent 开关判断。路径参数均相对所选目录。",
+        "session（默认）当前会话项目；public 为共享 public/knowledge/；root 为服务器 /root（Windows 为盘根）。群完全访问成员可用 root 和维护 public。路径参数均相对所选目录。",
     },
   };
   parameters.required = (parameters.required as string[]).filter(
     (name) => name !== "guid",
   );
   tool.function.description +=
-    " scope=public 时 public/{guid}/ 指 public/knowledge/ 公共知识库；scope=root 时路径相对服务器 /root（Windows 为盘根），主人私聊直接可用，其他会话按原权限及 agent 开关判断。";
+    " scope=public 时 public/{guid}/ 指 public/knowledge/ 公共知识库；scope=root 时路径相对服务器 /root（Windows 为盘根），以本轮「当前用户权限」为准。";
 }
 
 export const assertAgentEnabled = async (guid?: string) => {
@@ -2968,7 +2955,7 @@ const getReviewAIConfig = async (reviewGuid?: string) => {
   const guid = reviewGuid?.trim();
   const config = await redisClient.getAIConfig(guid || undefined);
   const currentAI = guid ? await redisClient.getCurrentAI(guid) : "";
-  if (!config.host.trim() || !config.key.trim() || !config.model.trim()) {
+  if (!config?.host?.trim() || !config.key?.trim() || !config.model?.trim()) {
     return null;
   }
   return {
@@ -2978,187 +2965,65 @@ const getReviewAIConfig = async (reviewGuid?: string) => {
   };
 };
 
-const reviewProjectCommandWithAI = async ({
-  command,
-  localReview,
-  reviewGuid,
-}: {
-  command: string;
-  localReview: ReturnType<typeof buildProjectCommandReview>;
-  reviewGuid?: string;
-}) => {
-  const aiConfig = await getReviewAIConfig(reviewGuid);
-  if (!aiConfig) {
-    return {
-      status: "skipped" as const,
-      reason: "未找到可用的当前 AI 配置，已仅使用本地规则审查",
-    };
-  }
-
-  try {
-    const openai = new OpenAi({
-      baseURL: aiConfig.config.host,
-      apiKey: aiConfig.config.key,
-      timeout: 30000,
-      fetch: getOpenAIProxyFetch(
-        value.httpProxy,
-        await redisClient.isToolProxyEnabled(aiConfig.config),
-      ),
-    });
-    const response = await openai.chat.completions.create({
-      model: aiConfig.config.model,
-      temperature: 0,
-      max_tokens: 200,
-      messages: [
-        {
-          role: "system",
-          content:
-            '你是一个命令安全审查器。请只输出 JSON，格式为 {"allowed":boolean,"risk":"low|medium|high|blocked","reason":"简短中文原因"}。审核标准：命令必须只适用于 public 工作目录内的安全项目操作，不得包含权限提升、删除系统文件、远程控制、数据外传、全局环境修改或危险 shell 行为。' +
-            `\n性格约束:${aiConfig.config.systemPrompt || ""}`,
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            command,
-            localReview: {
-              allowed: localReview.allowed,
-              risk: localReview.risk,
-              reasons: localReview.reasons,
-            },
-          }),
-        },
-      ],
-    });
-
-    const text = response.choices[0]?.message?.content || "";
-    const match = text.match(/\{[\s\S]*\}/);
-    if (!match) {
-      return {
-        status: "failed" as const,
-        reason: "AI 审查未返回可解析的 JSON",
-        raw: text,
-      };
-    }
-    const parsed = JSON.parse(match[0]);
-
-    return {
-      status: "completed" as const,
-      currentAI: aiConfig.currentAI || null,
-      model: aiConfig.config.model,
-      guid: aiConfig.guid,
-      allowed: Boolean(parsed.allowed),
-      risk:
-        parsed.risk === "low" ||
-        parsed.risk === "medium" ||
-        parsed.risk === "high" ||
-        parsed.risk === "blocked"
-          ? parsed.risk
-          : "medium",
-      reason:
-        typeof parsed.reason === "string" && parsed.reason.trim()
-          ? parsed.reason.trim()
-          : "AI 未提供明确原因",
-    };
-  } catch (error) {
-    return {
-      status: "failed" as const,
-      reason: error instanceof Error ? error.message : String(error),
-    };
-  }
-};
-
-const reviewServerCommandWithAI = async ({
+const reviewCommandWithAI = async ({
   command,
   localReview,
   reviewGuid,
   workingDirectory,
+  policy,
 }: {
   command: string;
-  localReview: ReturnType<typeof buildServerCommandLocalReview>;
+  localReview: ReturnType<typeof buildServerCommandLocalReview> | ReturnType<typeof buildProjectCommandReview>;
   reviewGuid?: string;
   workingDirectory: string;
+  policy: "project" | "server" | "group";
 }) => {
-  const aiConfig = await getReviewAIConfig(reviewGuid);
-  if (!aiConfig) {
-    return {
-      status: "skipped" as const,
-      reason: "未找到可用的当前 AI 配置，服务器指令必须完成 AI 审核后才能执行",
-    };
-  }
-
+  const rules = {
+    group: `${GROUP_FULL_ACCESS_BOUNDARY} 本次请求人是已获群授权的成员，无需另行申请主人身份。允许正常查询、开发、构建和 Git 操作。无法确定脚本或命令实际效果时拒绝。`,
+    project: "只允许 public 工作目录内的安全项目操作，不得包含权限提升、删除系统文件、远程控制、数据外传、全局环境修改或危险 shell 行为。",
+    server: "可以允许合理的服务器管理、状态查看、日志查看、服务重启、Docker/PM2/systemctl 操作、部署和包管理命令。",
+  };
   try {
-    const openai = new OpenAi({
-      baseURL: aiConfig.config.host,
-      apiKey: aiConfig.config.key,
-      timeout: 30000,
-      fetch: getOpenAIProxyFetch(
-        value.httpProxy,
-        await redisClient.isToolProxyEnabled(aiConfig.config),
-      ),
-    });
-    const response = await openai.chat.completions.create({
-      model: aiConfig.config.model,
-      temperature: 0,
-      max_tokens: 220,
-      messages: [
-        {
-          role: "system",
-          content:
-            '你是服务器运维指令安全审核器。请只输出 JSON，格式为 {"allowed":boolean,"risk":"low|medium|high|blocked","reason":"简短中文原因"}。可以允许合理的服务器管理、状态查看、日志查看、服务重启、Docker/PM2/systemctl 操作、部署和包管理命令；必须阻止清空数据、破坏系统、植入后门、泄露密钥、反弹 shell、未知脚本下载后直接执行、越权访问或明显不可恢复的危险操作。' +
-            `\n性格约束:${aiConfig.config.systemPrompt || ""}` +
-            (localReview.reasons.includes(GROUP_FULL_ACCESS_BOUNDARY)
-              ? `\n最高优先级权限边界：${GROUP_FULL_ACCESS_BOUNDARY}。非危险操作应允许；无法确定脚本或命令实际效果时拒绝。`
-              : ""),
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            command,
-            workingDirectory,
-            localReview: {
-              allowed: localReview.allowed,
-              risk: localReview.risk,
-              reasons: localReview.reasons,
-            },
-          }),
-        },
-      ],
-    });
-
-    const text = response.choices[0]?.message?.content || "";
-    const match = text.match(/\{[\s\S]*\}/);
-    if (!match) {
+    const aiConfig = await getReviewAIConfig(reviewGuid);
+    if (!aiConfig) {
       return {
-        status: "failed" as const,
-        reason: "AI 审核未返回可解析的 JSON",
-        raw: text,
+        status: "skipped" as const,
+        reason: policy === "project"
+          ? "未找到可用的当前 AI 配置，已仅使用本地规则审查"
+          : "未找到可用的当前 AI 配置，命令未执行",
       };
     }
-    const parsed = JSON.parse(match[0]);
-
+    const parsed = await requestPermissionReview(
+      aiConfig.config,
+      '你是命令安全审核器。只输出 JSON，格式为 {"allowed":boolean,"risk":"low|medium|high|blocked","reason":"简短中文原因"}。' +
+        rules[policy] +
+        "必须阻止清空数据、破坏系统、植入后门、泄露密钥、反弹 shell、未知脚本下载后直接执行、越权访问或明显不可恢复的危险操作。",
+      {
+        command,
+        workingDirectory,
+        // 群完全访问只完成了主人专属操作检查，不能把所有查询都预判为高风险。
+        localReview: policy === "group" ? undefined : {
+          allowed: localReview.allowed,
+          risk: localReview.risk,
+          reasons: localReview.reasons,
+        },
+      },
+      30000,
+    );
+    if (!parsed) {
+      return { status: "failed" as const, reason: "AI 审核未返回有效的授权结果，命令未执行" };
+    }
     return {
       status: "completed" as const,
       currentAI: aiConfig.currentAI || null,
       model: aiConfig.config.model,
       guid: aiConfig.guid,
-      allowed: Boolean(parsed.allowed),
-      risk:
-        parsed.risk === "low" ||
-        parsed.risk === "medium" ||
-        parsed.risk === "high" ||
-        parsed.risk === "blocked"
-          ? parsed.risk
-          : "high",
-      reason:
-        typeof parsed.reason === "string" && parsed.reason.trim()
-          ? parsed.reason.trim()
-          : "AI 未提供明确原因",
+      allowed: parsed.allowed,
+      risk: parsed.risk ?? (policy === "project" ? "medium" : "high"),
+      reason: parsed.reason || "AI 未提供明确原因",
     };
-  } catch (error) {
-    return {
-      status: "failed" as const,
-      reason: error instanceof Error ? error.message : String(error),
-    };
+  } catch {
+    return { status: "failed" as const, reason: "AI 审核服务请求失败，命令未执行" };
   }
 };
 
@@ -3477,7 +3342,7 @@ const extractArchiveWithinWorkspace = async ({
 export const assertGroupFullToolAccess = async (event: any, functionName: string, args: any) => {
   const mode = event?.heartbeat
     ? String(event.heartbeatPermissionMode || "auto")
-    : await redisClient.redis.get(`ai:third_party_tool:permission:${event.guid}`);
+    : await redisClient.redis.get(sessionPermissionKey(event.guid));
   const full = hasGroupFullAccess(event, String(mode || ""));
   if (!full || event.IsMaster === true) return full;
   if (functionName === "AgentDeleteFile") {
@@ -3495,6 +3360,31 @@ export const assertGroupFullToolAccess = async (event: any, functionName: string
   return full;
 };
 
+/** 主对话和子任务只信任真实事件。scope 改变工作目录，不能改变审核所用的会话。 */
+export const bindToolCallPermissions = async (
+  event: any,
+  functionName: string,
+  args: any,
+) => {
+  const guid = String(event.guid ?? "").trim();
+  if (!guid) throw new Error("缺少工具调用的会话标识");
+  if ((await redisClient.getToolStatus(guid, functionName)) === "1") {
+    throw new Error(`工具被禁用：${functionName}`);
+  }
+  await bindOwnerPrivateToolCall(event, functionName, args);
+  args.groupFullAccess = await assertGroupFullToolAccess(event, functionName, args);
+  args.guid = await assertAgentToolAccess(
+    functionName,
+    guid,
+    args.scope,
+    args.isMaster,
+    args.groupFullAccess,
+    args.ownerPrivate,
+  );
+  if (isAgentTool(functionName)) args.reviewGuid = guid;
+  removePublicIpFromToolArguments(functionName, args, args.isMaster);
+};
+
 const reviewGroupFullCommand = async (command: string, reviewGuid?: string, workingDirectory = ".") => {
   if (!command?.trim() || command.includes("\0") || isOwnerOnlyOperation(command)) {
     throw new Error("权限不足：空命令、非法字符或仅主人可用的删除/服务操作");
@@ -3506,12 +3396,20 @@ const reviewGroupFullCommand = async (command: string, reviewGuid?: string, work
     baseCommand: "",
     tokens: tokenizeCommand(command),
   };
-  const aiReview = await reviewServerCommandWithAI({ command, reviewGuid, workingDirectory, localReview });
-  return { allowed: aiReview.status === "completed" && aiReview.allowed === true, risk: localReview.risk, localReview, aiReview };
+  const aiReview = await reviewCommandWithAI({
+    command, reviewGuid, workingDirectory, localReview, policy: "group",
+  });
+  return {
+    allowed: aiReview.status === "completed" && aiReview.allowed === true,
+    risk: aiReview.risk ?? localReview.risk,
+    localReview,
+    aiReview,
+  };
 };
 
 const performProjectCommandReview = async ({
   command,
+  workingDirectory,
   reviewGuid,
   isMaster,
   groupFullAccess,
@@ -3520,8 +3418,9 @@ const performProjectCommandReview = async ({
   reviewGuid?: string;
   isMaster?: boolean;
   groupFullAccess?: boolean;
+  workingDirectory: string;
 }) => {
-  if (groupFullAccess && isMaster !== true) return await reviewGroupFullCommand(command, reviewGuid);
+  if (groupFullAccess && isMaster !== true) return await reviewGroupFullCommand(command, reviewGuid, workingDirectory);
   const localReview = buildProjectCommandReview(command, isMaster);
   if (!localReview.allowed) {
     return {
@@ -3548,7 +3447,9 @@ const performProjectCommandReview = async ({
     };
   }
 
-  const aiReview = await reviewProjectCommandWithAI({
+  const aiReview = await reviewCommandWithAI({
+    policy: "project",
+    workingDirectory,
     command,
     localReview,
     reviewGuid,
@@ -3556,7 +3457,7 @@ const performProjectCommandReview = async ({
 
   const allowed =
     localReview.allowed &&
-    (aiReview.status !== "completed" || aiReview.allowed === true);
+    (aiReview.status === "skipped" || aiReview.allowed === true);
   const risk =
     aiReview.status === "completed" && aiReview.risk
       ? aiReview.risk
@@ -3638,7 +3539,8 @@ const performServerCommandReview = async ({
     };
   }
 
-  const aiReview = await reviewServerCommandWithAI({
+  const aiReview = await reviewCommandWithAI({
+    policy: "server",
     command,
     localReview,
     reviewGuid,
@@ -4778,8 +4680,9 @@ export const availableTools = {
     groupFullAccess?: boolean;
   }) => {
     try {
-      const { relativePath } = resolveAgentPath(guid, workingDirectory);
+      const { relativePath, target } = resolveAgentPath(guid, workingDirectory);
       const review = await performProjectCommandReview({
+        workingDirectory: target,
         command,
         reviewGuid,
         isMaster,
@@ -5078,6 +4981,7 @@ export const availableTools = {
           throw new Error("action=run 时必须提供 command");
         }
         const review = await performProjectCommandReview({
+          workingDirectory: cwd,
           command,
           reviewGuid,
           isMaster,

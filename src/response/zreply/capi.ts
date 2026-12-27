@@ -24,9 +24,7 @@ import {
 import {
   availableTools,
   removePublicIpFromOutput,
-  removePublicIpFromToolArguments,
-  assertAgentToolAccess,
-  assertGroupFullToolAccess,
+  bindToolCallPermissions,
 } from "@src/api/aitools";
 import redisClient, { DEFAULT_CAPI_CONTEXT_LIMIT } from "@src/config";
 import {
@@ -53,7 +51,7 @@ import { buildXianyuGameSession } from "@src/api/xianyu-game";
 import { getLockedAIMessage } from "@src/api/ai-lock";
 import { annotatePermissionBoundary } from "@src/api/user-permission";
 import { isEmptyAtBotMessage } from "@src/api/empty-at";
-import { bindOwnerPrivateToolCall, isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from "@src/api/owner-private";
+import { isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from "@src/api/owner-private";
 import {
   MAX_TOOL_ROUNDS,
   createTurnToolState,
@@ -1084,55 +1082,14 @@ export const CApiReply = async (
             };
           } else {
             try {
-              const groupFullAccess = await assertGroupFullToolAccess(e, functionName, functionArgs);
-              const toolGuid = await assertAgentToolAccess(
-                functionName,
-                e.guid,
-                functionArgs?.scope,
-                e.IsMaster === true,
-                groupFullAccess,
-                isOwnerPrivateEvent(e),
+              await bindToolCallPermissions(e, functionName, functionArgs);
+              functionResult = await awaitWithAITurnAbort(
+                functionToCall(functionArgs),
+                aiTurn.signal,
               );
-              if (
-                (await redisClient.getToolStatus(e.guid, functionName)) === "1"
-              ) {
-                console.error(`工具被禁用：${functionName}`);
-                functionResult = {
-                  ok: false,
-                  error: `工具被禁用：${functionName}`,
-                };
-              } else {
-                // 覆盖式注入主人权限标识（alemonjs 框架的 e.IsMaster），防止模型伪造参数；主人执行指令无需审核
-                if (functionArgs && typeof functionArgs === "object") {
-                  functionArgs.isMaster = e.IsMaster === true;
-                  functionArgs.groupFullAccess = groupFullAccess;
-                }
-                await bindOwnerPrivateToolCall(e, functionName, functionArgs);
-                // 公共知识库仅映射工作目录；审核配置仍绑定真实会话。
-                if (functionArgs && typeof functionArgs === "object") {
-                  functionArgs.guid = toolGuid;
-                  if (
-                    functionName === "RunServerCommand" ||
-                    groupFullAccess ||
-                    functionArgs.scope === "public" ||
-                    functionArgs.scope === "root"
-                  ) {
-                    functionArgs.reviewGuid = e.guid;
-                  }
-                }
-                removePublicIpFromToolArguments(
-                  functionName,
-                  functionArgs,
-                  e.IsMaster === true,
-                );
-                functionResult = await awaitWithAITurnAbort(
-                  functionToCall(functionArgs),
-                  aiTurn.signal,
-                );
-                throwIfAITurnAborted(aiTurn.signal);
-                await redactSavedCredentialContext(functionName, functionArgs, functionResult, [messages, responseMessage, usermessage], redisClient, e.guid);
-                await turnTools.afterToolExecuted(functionName, functionResult);
-              }
+              throwIfAITurnAborted(aiTurn.signal);
+              await redactSavedCredentialContext(functionName, functionArgs, functionResult, [messages, responseMessage, usermessage], redisClient, e.guid);
+              await turnTools.afterToolExecuted(functionName, functionResult);
             } catch (err: any) {
               if (isAITurnAbortError(err, aiTurn.signal)) {
                 throw err;
