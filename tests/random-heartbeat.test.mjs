@@ -87,6 +87,16 @@ test("enabled=false 的 random 不调度", () => {
   );
 });
 
+test("因繁忙错过多个周期只消费一次心跳，仍按原时间表执行", () => {
+  const now = 10 * 86400000;
+  for (const [mode, period] of [["daily", 86400000], ["interval", 60000]]) {
+    const task = { mode, value: String(period), nextRunAt: now - 3 * period - 1000 };
+    assert.equal(computeNextHeartbeatRunAt(task, now), now + period - 1000);
+    assert.equal(computeNextHeartbeatRunAt({ ...task, nextRunAt: now }, now), now + period);
+  }
+  assert.equal(shouldRunHeartbeat({ mode: "interval", nextRunAt: null }, now), false);
+});
+
 test("computeNextHeartbeatRunAt：daily / interval / random", () => {
   const now = 1_000_000;
   assert.equal(

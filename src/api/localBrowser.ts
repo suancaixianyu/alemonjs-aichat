@@ -205,7 +205,7 @@ const extractPage = async (
 ) => {
   return await page.evaluate((limit) => {
     const root =
-      document.querySelector("main, article, [role=main]") || document.body;
+      document.querySelector<HTMLElement>("main, article, [role=main]") || document.body;
     const content = (root?.innerText || "")
       .replace(/\u00a0/g, " ")
       .replace(/[ \t]+/g, " ")

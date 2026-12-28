@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "baseUrl": ".",
+    "allowImportingTsExtensions": false,
     "moduleResolution": "bundler",
     "paths": {
       "@src/*": ["./src/*"]

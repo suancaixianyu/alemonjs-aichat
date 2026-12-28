@@ -1,3 +1,4 @@
+import { AIRequestError, parseToolArguments, withAIRequest } from "./ai-request";
 import { GoogleGenAI } from "@google/genai";
 import type { AIConfig } from "../types";
 import { getOpenAIProxyFetch } from "./openaiProxy";
@@ -16,7 +17,8 @@ type GeminiRequestConfig = Pick<AIConfig, "host" | "key" | "model">;
 type GeminiRequestOptions = {
   config: GeminiRequestConfig;
   params: any;
-  signal: AbortSignal;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   stream?: boolean;
   onTextDelta?: (delta: string) => Promise<void> | void;
   httpProxy?: string;
@@ -153,7 +155,7 @@ export const convertCapiContentToGemini = (content: any): any[] => {
     return text ? [{ type: "text", text }] : [];
   }
 
-  return content.flatMap((part) => {
+  return content.flatMap<ReturnType<typeof toGeminiImageContent> | { type: "text"; text: string }>((part) => {
     if (typeof part === "string") {
       return part ? [{ type: "text", text: part }] : [];
     }
@@ -310,11 +312,13 @@ export const buildGeminiRequest = (params: any) => {
     ...convertCapiToolsToGemini(params?.tools),
     ...convertBuiltinToolsToGemini(params?.builtinTools),
   ];
-  const uniqueTools = tools.filter(
-    (tool, index, list) =>
-      list.findIndex((candidate) => candidate.type === tool.type && candidate.name === tool.name) ===
-      index,
-  );
+  const seenTools = new Set<string>();
+  const uniqueTools = tools.filter((tool) => {
+    const key = "name" in tool ? `${tool.type}:${tool.name}` : tool.type;
+    if (seenTools.has(key)) return false;
+    seenTools.add(key);
+    return true;
+  });
 
   const generationConfig: Record<string, any> = {};
   if (typeof params?.temperature === "number") {
@@ -437,12 +441,8 @@ const finalizeStreamSteps = (steps: Map<number, any>) =>
     .flatMap(([, value]) => {
       if (!value) return [];
       const { __argumentsText, __sawArgumentsDelta, ...step } = value;
-      if (step.type === "function_call" && __argumentsText) {
-        try {
-          step.arguments = JSON.parse(__argumentsText);
-        } catch {
-          // 流式参数不完整时保留 step.start 中已有的对象。
-        }
+      if (step.type === "function_call" && __sawArgumentsDelta) {
+        step.arguments = parseToolArguments(__argumentsText);
       }
       return [step];
     });
@@ -458,86 +458,25 @@ const ensureStreamStep = (steps: Map<number, any>, index: number, delta: any) =>
   return step;
 };
 
-const GEMINI_CONNECTION_RETRIES = 2;
-
-const isGeminiConnectionError = (error: any, seen = new Set<any>()): boolean => {
-  if (!error || seen.has(error)) return false;
-  seen.add(error);
-
-  const name = String(error.name || "");
-  const message = String(error.message || error);
-  if (
-    /(?:^connectionerror$|connecttimeouterror)/i.test(name) ||
-    /(?:fetch failed|connecttimeout|econnreset|econnrefused|enotfound|etimedout|networkerror)/i.test(
-      message,
-    )
-  ) {
-    return true;
-  }
-
-  return isGeminiConnectionError(error.cause, seen);
-};
-
-const waitBeforeGeminiRetry = (attempt: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason || new Error("Gemini 请求已取消"));
-      return;
-    }
-    const timeout = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, 1_000 * attempt);
-    const onAbort = () => {
-      clearTimeout(timeout);
-      reject(signal.reason || new Error("Gemini 请求已取消"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-
-const withGeminiConnectionRetry = async <T>(
-  request: () => Promise<T>,
-  signal: AbortSignal,
-): Promise<T> => {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await request();
-    } catch (error) {
-      if (
-        signal.aborted ||
-        attempt >= GEMINI_CONNECTION_RETRIES ||
-        !isGeminiConnectionError(error)
-      ) {
-        if (isGeminiConnectionError(error) && !signal.aborted) {
-          throw new Error(
-            "Gemini 连接失败。请检查服务器到 Gemini API 的网络，或在 AI 配置中启用代理并设置可用的 HTTP 代理。",
-            { cause: error },
-          );
-        }
-        throw error;
-      }
-      await waitBeforeGeminiRetry(attempt + 1, signal);
-    }
-  }
-};
-
 const streamGeminiInteraction = async (
   client: any,
   body: any,
   signal: AbortSignal,
+  markStreamStarted: () => void,
   onTextDelta?: (delta: string) => Promise<void> | void,
 ) => {
-  const stream = await withGeminiConnectionRetry(
-    () => client.interactions.create({ ...body, stream: true }, { signal }),
-    signal,
+  const stream = await client.interactions.create(
+    { ...body, stream: true, automatic_continuation: false },
+    { signal, maxRetries: 0 },
   );
   const steps = new Map<number, any>();
   let completedInteraction: any = null;
 
   for await (const event of stream) {
-    if (event?.event_type === "error") {
-      throw new Error(event.error?.message || "Gemini Interactions 流式请求失败");
+    if (event?.event_type === "error" || event?.event_type === "interaction.failed") {
+      throw event.interaction?.error ?? event.error ?? event;
     }
+    markStreamStarted();
 
     if (event?.event_type === "step.start" && Number.isInteger(event.index)) {
       const step = cloneStep(event.step);
@@ -585,15 +524,21 @@ const streamGeminiInteraction = async (
     }
   }
 
-  const streamedSteps = finalizeStreamSteps(steps);
-  const interaction =
-    completedInteraction && Array.isArray(completedInteraction.steps)
-      ? completedInteraction
-      : {
-          ...(completedInteraction || {}),
-          steps: streamedSteps,
-        };
-  if (!Array.isArray(interaction.steps)) interaction.steps = streamedSteps;
+  if (!completedInteraction) throw new AIRequestError("incomplete");
+  return normalizeInteraction({
+    ...completedInteraction,
+    steps: Array.isArray(completedInteraction.steps) && completedInteraction.steps.length
+      ? completedInteraction.steps
+      : finalizeStreamSteps(steps),
+  });
+};
+
+const normalizeInteraction = (interaction: any) => {
+  if (interaction?.error) throw interaction.error;
+  if (["failed", "cancelled", "incomplete"].includes(interaction?.status)) {
+    throw new AIRequestError("incomplete");
+  }
+  if (!Array.isArray(interaction?.steps) || !interaction.steps.length) throw new AIRequestError("invalid");
   return convertGeminiInteractionToCapi(interaction);
 };
 
@@ -622,23 +567,22 @@ export const requestGeminiCompletion = async ({
   config,
   params,
   signal,
+  timeoutMs,
   stream = false,
   onTextDelta,
   httpProxy,
   useProxy,
   client,
 }: GeminiRequestOptions) => {
-  const geminiClient =
-    client || createGeminiClient(config, httpProxy, useProxy === true);
   const body = buildGeminiRequest(params);
-
-  if (stream) {
-    return streamGeminiInteraction(geminiClient, body, signal, onTextDelta);
-  }
-
-  const interaction = await withGeminiConnectionRetry(
-    () => geminiClient.interactions.create(body, { signal }),
-    signal,
-  );
-  return convertGeminiInteractionToCapi(interaction);
+  return withAIRequest(async (attemptSignal, markStreamStarted) => {
+    const geminiClient = client || createGeminiClient(config, httpProxy, useProxy === true);
+    if (stream) {
+      return streamGeminiInteraction(geminiClient, body, attemptSignal, markStreamStarted, onTextDelta);
+    }
+    const interaction = await geminiClient.interactions.create(body, {
+      signal: attemptSignal, maxRetries: 0,
+    });
+    return normalizeInteraction(interaction);
+  }, { signal, timeoutMs });
 };

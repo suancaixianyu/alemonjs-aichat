@@ -1,9 +1,11 @@
+import { AIRequestError, withAIRequest } from "../../api/ai-request";
 import OpenAI from "openai";
 
 type RapiRequestOptions = {
   client: OpenAI;
   params: any;
-  signal: AbortSignal;
+  signal?: AbortSignal;
+  timeoutMs?: number;
   onTextDelta?: (delta: string) => Promise<void> | void;
 };
 
@@ -23,7 +25,9 @@ const convertMessageContent = (content: any) => {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return extractText(content);
 
-  return content.flatMap((item) => {
+  return content.flatMap<
+    { type: "input_text"; text: string } | { type: "input_image"; detail: string; image_url: string }
+  >((item) => {
     if (!item || typeof item !== "object") return [];
     if (item.type === "text" || item.type === "input_text") {
       return [{ type: "input_text", text: String(item.text || "") }];
@@ -263,34 +267,38 @@ export const requestRapiCompletion = async ({
   client,
   params,
   signal,
+  timeoutMs,
   onTextDelta,
 }: RapiRequestOptions) => {
   const request = buildRapiRequest(params);
 
-  if (!onTextDelta) {
-    const response = await client.responses.create(request, { signal });
-    return convertRapiResponseToCapi(response);
-  }
-
-  const stream = (await client.responses.create(
-    { ...request, stream: true },
-    { signal },
-  )) as any;
-  let completedResponse: any = null;
-
-  for await (const event of stream) {
-    if (event?.type === "response.output_text.delta" && event.delta) {
-      await onTextDelta(String(event.delta));
-    } else if (event?.type === "response.completed") {
-      completedResponse = event.response;
-    } else if (event?.type === "response.failed") {
-      const detail = event.response?.error?.message || "Responses API 请求失败";
-      throw new Error(detail);
+  return withAIRequest(async (attemptSignal, markStreamStarted) => {
+    const options = { signal: attemptSignal, maxRetries: 0 };
+    let response: any;
+    if (!onTextDelta) {
+      response = await client.responses.create(request, options);
+    } else {
+      const stream = await client.responses.create({ ...request, stream: true }, options) as any;
+      for await (const event of stream) {
+        if (event?.type === "error" || event?.type === "response.failed") {
+          throw event.response?.error ?? event.error ?? event;
+        }
+        markStreamStarted();
+        if (event?.type === "response.output_text.delta" && event.delta) {
+          await onTextDelta(String(event.delta));
+        } else if (event?.type === "response.completed") {
+          response = event.response;
+        } else if (event?.type === "response.incomplete") {
+          throw new AIRequestError("incomplete");
+        }
+      }
+      if (!response) throw new AIRequestError("incomplete");
     }
-  }
-
-  if (!completedResponse) {
-    throw new Error("Responses API 流结束时未返回完整响应");
-  }
-  return convertRapiResponseToCapi(completedResponse);
+    if (response?.error) throw response.error;
+    if (["incomplete", "failed", "cancelled"].includes(response?.status)) throw new AIRequestError("incomplete");
+    if ((!Array.isArray(response?.output) || !response.output.length) && !response?.output_text) {
+      throw new AIRequestError("invalid");
+    }
+    return convertRapiResponseToCapi(response);
+  }, { signal, timeoutMs });
 };

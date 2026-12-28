@@ -1,6 +1,9 @@
 export type AIToolLoopState = {
   processing: true;
   ownerId: string;
+  /** 区分相同用户连续发起的两轮对话。 */
+  turnId?: string;
+  acceptingGuidance?: boolean;
   userID: string;
   startedAt: number;
   updatedAt: number;
@@ -39,6 +42,8 @@ export const parseOwnedAIToolLoopState = (
     return {
       processing: true,
       ownerId,
+      turnId: typeof parsed.turnId === "string" ? parsed.turnId : undefined,
+      acceptingGuidance: parsed.acceptingGuidance === true,
       userID: String(parsed.userID || ""),
       startedAt: Number(parsed.startedAt || updatedAt),
       updatedAt,

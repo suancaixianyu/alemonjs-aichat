@@ -1,3 +1,5 @@
+import { formatAIError, parseToolArguments } from "./ai-request";
+import { requestCapiCompletion } from "../response/zreply/capi-request";
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { MessageDirect, Mention, Text, ResultCode } from "alemonjs";
@@ -219,15 +221,7 @@ const dispatchSubAgentToolCall = async (
 ): Promise<any> => {
   const { availableTools, bindToolCallPermissions } = await loadAitools();
   const functionName = String(toolCall?.function?.name || "").trim();
-  let functionArgs: any = {};
-  try {
-    functionArgs = toolCall?.function?.arguments
-      ? JSON.parse(toolCall.function.arguments)
-      : {};
-  } catch {
-    console.error("子agent工具参数解析失败（参数已隐藏）");
-    functionArgs = {};
-  }
+  const functionArgs = parseToolArguments(toolCall?.function?.arguments);
 
   try {
     await bindToolCallPermissions({
@@ -293,8 +287,8 @@ const subAgentDelivery = createSubAgentDelivery({
     return CApiReply(event, output);
   },
   getActiveTurn: (guid, platform) => redisClient.getAIToolLoopState(guid, platform),
-  addGuidance: (guid, data, platform) =>
-    redisClient.addAIGuidanceMessage(guid, data, platform),
+  addGuidance: (guid, data, platform, turnId, userID) =>
+    redisClient.addAIGuidanceMessage(guid, data, platform, turnId, userID),
   addHistory: (guid, message) => redisClient.addAIChatHistory(guid, message),
   sendDirect: sendSubAgentDirect,
   text: (value) => Text(value),
@@ -361,6 +355,7 @@ const runSubAgentLoop = async (
     }
 
     const toolDefs: any[] = [];
+    const toolStatus = await redisClient.getAllToolStatus(ctx.guid);
     for (const tool of tools as any[]) {
       const name = String(tool?.function?.name || "");
       if (
@@ -370,7 +365,7 @@ const runSubAgentLoop = async (
       ) {
         continue;
       }
-      if ((await redisClient.getToolStatus(ctx.guid, name)) === "1") continue;
+      if (toolStatus[name] === "1") continue;
       toolDefs.push(tool);
     }
 
@@ -428,9 +423,7 @@ const runSubAgentLoop = async (
                 params,
                 signal: signal ?? new AbortController().signal,
               })
-            : await (openai as OpenAI).chat.completions.create(params, {
-                signal: signal as any,
-              });
+            : await requestCapiCompletion({ client: openai as OpenAI, params, signal });
 
       const choice = (completion as any)?.choices?.[0]?.message;
       if (!choice) {
@@ -508,7 +501,7 @@ const runSubAgentLoop = async (
     }
     await finish({
       status: "failed",
-      error: error?.message || String(error) || "任务执行失败",
+      error: formatAIError(error),
     });
   }
 };

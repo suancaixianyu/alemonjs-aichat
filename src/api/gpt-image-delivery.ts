@@ -8,7 +8,7 @@ import { COMMAND_OUTPUT_CAPTURE } from "../utils/command-message";
 export const prepareGPTImage = async (
   source: string,
   event: any,
-  r18Switch: string,
+  r18Switch: string | null,
   maxEdge?: number,
 ): Promise<{ url: string } | { status: string }> => {
   const remote = /^https?:\/\//i;

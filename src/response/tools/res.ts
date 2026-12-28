@@ -1,3 +1,4 @@
+import { mediaCommands as commands } from "@src/utils/command-patterns";
 import { prepareGPTImage } from "@src/api/gpt-image-delivery";
 import {
   Image,
@@ -8,28 +9,26 @@ import {
   Mention,
 } from "alemonjs";
 import { useMessage } from "@src/utils/command-message";
-import OpenAi from "openai";
-import { getOpenAIProxyFetch } from "../../api/openaiProxy";
+import { requestAIText } from "@src/api/ai-text";
+import { formatAIError } from "@src/api/ai-request";
 import { availableTools } from "@src/api/aitools";
 import redisClient from "@src/config";
 import { imageReview } from "@src/api/review";
 import { uploadImageToR2 } from "@src/s3";
 import { getAiChatConfigValue } from "@src/config/app";
-import { requestGeminiCompletion } from "@src/api/gemini";
 import {
   isBase64ImageSource,
   saveBase64ImageSource,
 } from "@src/api/gptImage";
 
 export const selects = onSelects(["message.create", "private.message.create"]);
-// inline regex will be used directly in condition checks
 export default onResponse(selects, async (e) => {
   const configValue = getAiChatConfigValue();
   // 创建
   const [message] = useMessage(e);
 
   // Grok 画图配置必须先于普通画图处理
-  if (/^(\/|#)grok画图配置(?:\s+[\s\S]*)?$/i.test(e.msg)) {
+  if (commands.grokConfig.test(e.msg)) {
     const match = e.msg.match(
       /^(\/|#)grok画图配置\s+(\d+)\s+(\S+)\s*$/i,
     );
@@ -68,10 +67,10 @@ export default onResponse(selects, async (e) => {
   }
 
   // Grok 画图：“画图”后必须是空白或结束，不匹配“grok画图配置”
-  if (/^(\/|#)grok画图(?:\s+[\s\S]*)?$/i.test(e.msg)) {
-    const match = e.msg.match(/^(\/|#)grok画图(?:\s+([\s\S]*))?$/i);
-    const content = match?.[2] || "";
-    if (!content.trim()) {
+  const grok = e.msg.match(commands.grok);
+  if (grok) {
+    const content = grok[1]?.trim() || "";
+    if (!content) {
       message.send(format(Text("请提供画图内容，例如：\n#grok画图 换个背景")));
       return;
     }
@@ -183,13 +182,31 @@ export default onResponse(selects, async (e) => {
         message.send(format(Text("Grok 画图报错了喵~:" + res)));
       }
     }
+    return;
   }
 
-  // 画图
-  if (/(\/|#)(ai)?(画图)(.*)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(ai)?(画图)(.*)$/i);
-    const [, , , , content] = match;
-    if (!content.trim()) {
+  // 先判断完整开关指令，避免把“提示词优化”当成画图内容。
+  const optimization = e.msg.match(commands.optimization);
+  if (optimization) {
+    const action = optimization[1];
+    if (!action) {
+      await message.send(format(Text("用法：#开启画图提示词优化 或 #关闭画图提示词优化")));
+      return;
+    }
+    if (!(await redisClient.getAIConfig(e.guid))) {
+      await redisClient.setPromptOptimization(e.guid, "0");
+      await message.send(format(Text("请先配置AI相关信息喵~")));
+      return;
+    }
+    await redisClient.setPromptOptimization(e.guid, action === "开启" ? "1" : "0");
+    await message.send(format(Text(`已${action}画图提示词优化喵~`)));
+    return;
+  }
+
+  const draw = e.msg.match(commands.draw);
+  if (draw) {
+    const content = draw[1].trim();
+    if (!content) {
       message.send(format(Text("请提供画图内容，例如：\n#画图 画一只猫")));
       return;
     }
@@ -212,7 +229,7 @@ export default onResponse(selects, async (e) => {
       const imgItem = res[0];
 
       if (R18Switch === "1") {
-        message.send(
+        await message.send(
           format(Text("画图完成喵~\n"), Text(prompt), Image(imgItem)),
         );
         return true;
@@ -220,7 +237,7 @@ export default onResponse(selects, async (e) => {
 
       const reviewRes = await imageReview(imgItem);
       if (reviewRes && reviewRes.conclusion === "不合规") {
-        message.send(
+        await message.send(
           format(
             Text(
               "你又再骗我画涩图了喵~已经保存到主人的收藏夹了，不给你看，哼!~",
@@ -228,72 +245,56 @@ export default onResponse(selects, async (e) => {
           ),
         );
       } else {
-        message.send(
+        await message.send(
           format(Text("画图完成喵~\n"), Text(prompt), Image(imgItem)),
         );
       }
 
-      const imgUrl = await uploadImageToR2(imgItem);
-      await redisClient.addImgUrl(e.guid, imgUrl);
+      try {
+        const imgUrl = await uploadImageToR2(imgItem);
+        await redisClient.addImgUrl(e.guid, imgUrl);
+      } catch {
+        console.warn("图片已处理，保存图片记录失败");
+      }
 
       return true;
     };
 
+    let renderPrompt = content;
     if (promptOptimization === "1" && aiConfig) {
       message.send(format(Text("正在优化提示词喵~")));
       try {
-        const useToolProxy = await redisClient.isToolProxyEnabled(aiConfig);
-        const params = {
-          model: aiConfig.model,
-          messages: [
-            {
-              role: "system",
-              content:
-                "你是一个sd画图助手，协助用户将文字描述转换为提示词。描述中会出现一些动漫或游戏角色的名字, 请使用他们的英文名作为提示词, 请直接输出翻译后的提示词",
-            },
-            { role: "user", content },
-          ],
-        };
-        const response =
-          aiConfig.provider === "gemini"
-            ? await requestGeminiCompletion({
-                config: aiConfig,
-                params,
-                signal: new AbortController().signal,
-                stream: false,
-                httpProxy: configValue.httpProxy,
-                useProxy: useToolProxy,
-              })
-            : await new OpenAi({
-                baseURL: aiConfig.host,
-                apiKey: aiConfig.key,
-                timeout: 300000,
-                fetch: getOpenAIProxyFetch(
-                  configValue.httpProxy,
-                  useToolProxy,
-                ),
-              }).chat.completions.create(params);
-
-        const optimizedPrompt = response.choices[0].message?.content?.trim();
-        if (optimizedPrompt) {
-          if (await renderImage(optimizedPrompt)) {
-            return;
-          }
-        }
+        const optimized = await requestAIText(aiConfig, [
+          {
+            role: "system",
+            content:
+              "你是一个sd画图助手，协助用户将文字描述转换为提示词。描述中会出现一些动漫或游戏角色的名字, 请使用他们的英文名作为提示词, 请直接输出翻译后的提示词",
+          },
+          { role: "user", content },
+        ], {
+          httpProxy: configValue.httpProxy,
+          useProxy: await redisClient.isToolProxyEnabled(aiConfig),
+        });
+        renderPrompt = optimized.trim() || content;
       } catch (error) {
-        console.error("优化提示词失败:", error);
+        const reason = formatAIError(error);
+        console.warn("优化提示词失败", reason);
+        await message.send(format(Text(reason + "将使用原提示词画图。")));
       }
     }
 
-    if (await renderImage(content)) {
-      return;
+    // 生成、审核或上传失败时都不能把绘图任务再执行一次。
+    try {
+      if (await renderImage(renderPrompt)) return;
+    } catch {
+      console.error("画图或发送图片失败");
     }
-
-    message.send(format(Text("画图失败了喵~")));
+    await message.send(format(Text("画图失败了喵~")));
+    return;
   }
 
   // GPT 画图配置必须先于普通画图处理，避免被“gpt画图”前缀吞掉
-  if (/^(\/|#)gpt画图配置(?:\s+[\s\S]*)?$/i.test(e.msg)) {
+  if (commands.gptConfig.test(e.msg)) {
     const match = e.msg.match(/^(\/|#)gpt画图配置\s+(\d+)\s+(\S+)\s*$/i);
     const aiList = (await redisClient.getAIList()).sort((a, b) =>
       a.localeCompare(b),
@@ -330,10 +331,10 @@ export default onResponse(selects, async (e) => {
   }
 
   // gpt画图：“画图”后必须是空白或结束，不匹配“gpt画图配置”
-  if (/^(\/|#)gpt画图(?:\s+[\s\S]*)?$/i.test(e.msg)) {
-    const match = e.msg.match(/^(\/|#)gpt画图(?:\s+([\s\S]*))?$/i);
-    const content = match?.[2] || "";
-    if (!content.trim()) {
+  const gpt = e.msg.match(commands.gpt);
+  if (gpt) {
+    const content = gpt[1]?.trim() || "";
+    if (!content) {
       message.send(format(Text("请提供画图内容，例如：\n#gpt画图 画一只猫")));
       return;
     }
@@ -368,14 +369,14 @@ export default onResponse(selects, async (e) => {
     const res = await availableTools.GPTGenerateImage({
       image_url: inputImageUrl,
       size: "1360x2048",
-      prompt: content.trim(),
+      prompt: content,
     });
 
     if (res && Array.isArray(res) && res.length > 0) {
       const imgItem = res[0];
       const imgUrl =
         typeof imgItem === "string"
-          ? imgItem.trim()
+          ? String(imgItem).trim()
           : typeof imgItem?.url === "string"
             ? imgItem.url.trim()
             : "";
@@ -425,14 +426,14 @@ export default onResponse(selects, async (e) => {
     } else {
       message.send(format(Text("GPT 画图失败了喵~\n" + (typeof res === "string" ? res : JSON.stringify(res)))));
     }
+    return;
   }
 
-
   // 生成视频
-  if (/(\/|#)(ai)?(生成视频)(.*)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(ai)?(生成视频)(.*)$/i);
-    const [, , , , content] = match;
-    if (!content.trim()) {
+  const video = e.msg.match(commands.video);
+  if (video) {
+    const content = video[1].trim();
+    if (!content) {
       message.send(
         format(
           Text("请提供生成视频内容，例如：\n#生成视频 一个小猫娘玩毛线球"),
@@ -503,14 +504,15 @@ export default onResponse(selects, async (e) => {
     } else {
       message.send(format(Mention(e.UserId), Text(res)));
     }
+    return;
   }
 
   // 查询
-  if (/(\/|#)(ai)?(查询)(.*)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(ai)?(查询)(.*)$/i);
-    const [, , , , content] = match;
-    if (!content.trim()) {
-      message.send(format(Text("请提供查询内容，例如：\n#查询 我的订单")));
+  const query = e.msg.match(commands.query);
+  if (query) {
+    const content = query[1].trim();
+    if (!content) {
+      message.send(format(Text("请提供视频任务 ID，例如：\n#查询 <任务ID>")));
       return;
     }
     message.send(format(Text("正在查询喵~")));
@@ -544,37 +546,11 @@ export default onResponse(selects, async (e) => {
     } else {
       message.send(format(Mention(e.UserId), Text("查询失败了喵~")));
     }
-  }
-
-  // 开启/关闭画图提示词优化
-  if (/(\/|#)(ai)?(开启|关闭)?画图提示词优化$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(ai)?(开启|关闭)?画图提示词优化$/i);
-    const [, , , action] = match;
-    const aiConfig = await redisClient.getAIConfig(e.guid);
-    if (!aiConfig) {
-      await redisClient.setPromptOptimization(e.guid, "0");
-      message.send(format(Text("请先配置AI相关信息喵~")));
-      return;
-    }
-    if (!action.trim()) {
-      message.send(
-        format(
-          Text(
-            "请提供操作，例如：\n#开启画图提示词优化 或 #关闭画图提示词优化",
-          ),
-        ),
-      );
-      return;
-    }
-    await redisClient.setPromptOptimization(
-      e.guid,
-      action === "开启" ? "1" : "0",
-    );
-    message.send(format(Text(`已${action}画图提示词优化喵~`)));
+    return;
   }
 
   // 转图片
-  if (/^(\/|#)转图片$/i.test(e.msg)) {
+  if (commands.convert.test(e.msg)) {
     const stickerUrls: string[] = [];
 
     if (e.reply) {
@@ -619,10 +595,11 @@ export default onResponse(selects, async (e) => {
         message.send(format(Text("转图片失败了喵~")));
       }
     }
+    return;
   }
 
   // 看魔法
-  if (/^(\/|#)看魔法$/i.test(e.msg)) {
+  if (commands.describe.test(e.msg)) {
     const imgs: string[] = [];
 
     if (e.reply) {

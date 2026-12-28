@@ -20,6 +20,7 @@ const overrides = {
   getAIConfig: async () => ({ host: "http://model", key: "test", model: state.model || "gpt-4o", systemPrompt: "" }),
   getOCRAIConfig: async () => state.ocr,
   getFileMessageSwitch: async () => state.switch,
+  getComplexOutput: async () => state.complex ?? "0",
   getAIChatHistory: async () => [...state.history],
   addAIChatHistory: async (_g, message) => state.history.push(message),
   addAIChatHistoryBatch: async (_g, messages) => state.history.push(...messages),
@@ -381,4 +382,29 @@ test("关闭图片中转后原样传递引用图、消息图和图片文件，�
   });
   assert.deepEqual(enabled.validImageUrls, ["https://files.example/image.webp"]);
   assert.equal(state.uploads, 1);
+});
+
+test("主聊天入口接收无文字的图片或引用，关闭复杂消息时跳过，不重复上传同一附件", async () => {
+  state.history = []; state.requests = []; state.uploads = 0; state.complex = "1";
+  const img = "https://example.invalid/image.jpg";
+  const media = [{ Type: "image", Url: img }];
+  const receive = (e) => handleMessage(e, () => {});
+  try {
+    await receive(event(media));
+    assert.equal(state.requests.length, 1);
+    assert.match(JSON.stringify(state.requests[0].messages.at(-1)), /files.example\/image.webp/);
+    await receive(event(media, { name: "message.create", atBot: true, img: [img] }));
+    assert.equal(state.requests.length, 2);
+    assert.equal(state.uploads, 2);
+    await receive(event([], { name: "message.create", atBot: true, reply: {
+      message: [{ type: "text", data: { text: "被引用的消息" } }],
+    } }));
+    assert.equal(state.requests.length, 3);
+    assert.match(JSON.stringify(state.requests[2].messages.at(-1)), /被引用的消息/);
+    state.complex = "0";
+    await receive(event(media));
+    assert.equal(state.requests.length, 3);
+  } finally {
+    delete state.complex;
+  }
 });

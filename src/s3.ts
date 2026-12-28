@@ -74,14 +74,13 @@ interface ImageProcessOptions {
 /**
  * 判断是否为动画图片并获取信息
  * @param buffer 图片buffer
- * @returns 动画信息和metadata
+ * @returns 动画状态和帧数
  */
 const getImageAnimationInfo = async (
   buffer: Buffer,
 ): Promise<{
   isAnimated: boolean;
   frameCount?: number;
-  metadata: sharp.Metadata;
 }> => {
   try {
     const metadata = await sharp(buffer, { animated: true }).metadata();
@@ -91,12 +90,10 @@ const getImageAnimationInfo = async (
     return {
       isAnimated,
       frameCount: metadata.pages,
-      metadata,
     };
   } catch {
     return {
       isAnimated: false,
-      metadata: {},
     };
   }
 };
@@ -104,13 +101,11 @@ const getImageAnimationInfo = async (
 /**
  * 预处理图片：转换格式、压缩、处理动图
  * @param buffer 原始图片buffer
- * @param contentType 原始内容类型
  * @param options 处理选项
  * @returns 处理后的buffer和新的contentType
  */
 const preprocessImage = async (
   buffer: Buffer,
-  contentType: string,
   options: ImageProcessOptions = {},
 ): Promise<{
   buffer: Buffer;
@@ -337,7 +332,6 @@ export const uploadImageToR2 = async (
     wasAnimated,
   } = await preprocessImage(
     originalBuffer,
-    originalContentType,
     processOptions,
   );
 

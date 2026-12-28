@@ -20,6 +20,12 @@ const config = {
     zadd: async () => {}, expire: async () => {}, zremrangebyrank: async () => {},
   },
   getToolStatus: async (guid, name) => settings.get(`ai:tool:disable:${guid}:${name}`) ?? "0",
+  getAllToolStatus: async (guid) => {
+    const prefix = `ai:tool:disable:${guid}:`;
+    return Object.fromEntries([...settings]
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, value]) => [key.slice(prefix.length), value]));
+  },
   canUseLockedAI: async () => true,
   acquireAIToolLoop: async () => true, releaseAIToolLoop: async () => true,
   pushAIToolLoopTool: async () => {}, popAIToolLoopTool: async () => {},
@@ -104,9 +110,10 @@ const toolReply = (body) => {
     }),
   } }] };
 };
+let replyToChat = toolReply;
 mock.module("openai", { namedExports: { toFile: async () => {} }, defaultExport: class {
-  chat = { completions: { create: async (body) => ({
-    choices: [{ message: body.tools ? toolReply(body) : { content: review("capi", body) } }],
+  chat = { completions: { create: async (body, options) => ({
+    choices: [{ message: body.tools ? await replyToChat(body, options) : { content: review("capi", body) } }],
   }) } };
   responses = { create: async (body) => ({
     output: [{ type: "message", content: [{ type: "output_text", text: review("rapi", body) }] }],
@@ -134,6 +141,7 @@ after(() => {
 });
 beforeEach(async () => {
   settings.clear();
+  replyToChat = toolReply;
   mode = "capi";
   verdict = '{"allowed":true,"risk":"low","reason":"允许查询"}';
   requests.length = 0;
@@ -252,9 +260,151 @@ test("主对话接受普通成员调用，工具结果回到同一轮，模型�
   assert.equal(requests.length, 1);
 });
 
+const runMemberChat = async (sent) => {
+  const { CApiReply } = await import(url("response/zreply/capi"));
+  return CApiReply({
+    ...member, msg: "查询 Node 版本", Platform: "onebot", bot: { user_id: "bot" },
+  }, { sendText: async (reply) => sent.push(reply) });
+};
+
+test("工具执行后续答遇到 503，只重发续答，不重复审核、执行、写历史或解锁", async (t) => {
+  const release = t.mock.method(config, "releaseAIToolLoop");
+  const history = t.mock.method(config, "addAIChatHistory");
+  const batch = t.mock.method(config, "addAIChatHistoryBatch");
+  const execute = t.mock.method(availableTools, "RunServerCommand");
+  const sent = [];
+  const turns = [];
+  replyToChat = (body, options) => {
+    assert.equal(options.maxRetries, 0);
+    const tool = body.messages.find((item) => item.role === "tool");
+    turns.push(tool?.content);
+    if (turns.length === 2) {
+      throw { status: 503, headers: { "retry-after-ms": "1" } };
+    }
+    return toolReply(body);
+  };
+  assert.deepEqual(await runMemberChat(sent), { next: false });
+  assert.equal(turns.length, 3);
+  assert.equal(turns[0], undefined);
+  assert.ok(turns[1]);
+  assert.equal(turns[2], turns[1]);
+  assert.equal(requests.length, 1);
+  assert.equal(execute.mock.callCount(), 1);
+  assert.equal(batch.mock.callCount(), 1);
+  assert.deepEqual(history.mock.calls.map(({ arguments: args }) => args[1].role), ["user", "assistant"]);
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(sent.length, 1);
+  assert.equal(JSON.parse(sent[0]).success, true);
+});
+
+test("首轮认证失败只返回安全提示，既有历史保持不变，下一条消息正常处理", async (t) => {
+  const release = t.mock.method(config, "releaseAIToolLoop");
+  const history = t.mock.method(config, "addAIChatHistory");
+  const sent = [];
+  let attempts = 0;
+  replyToChat = () => {
+    attempts++;
+    throw Object.assign(new Error("sk-private"), { status: 401 });
+  };
+  assert.deepEqual(await runMemberChat(sent), { next: false });
+  assert.equal(attempts, 1);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /认证失败.*401/);
+  assert.doesNotMatch(sent[0], /sk-private|重试/);
+  assert.equal(history.mock.callCount(), 0);
+  assert.equal(release.mock.callCount(), 1);
+  replyToChat = () => ({ role: "assistant", content: "恢复正常" });
+  assert.deepEqual(await runMemberChat(sent), { next: false });
+  assert.equal(sent[1], "恢复正常");
+  assert.equal(release.mock.callCount(), 2);
+});
+
+test("群成员等待重试时停止，只取消自己的会话，既不重发也不发失败提示", async (t) => {
+  const { abortAITurns } = await import(url("api/ai-turn"));
+  const release = t.mock.method(config, "releaseAIToolLoop");
+  const sent = [];
+  const target = { guid: group, platform: "onebot", userID: member.UserId };
+  let notify;
+  const backoff = new Promise((resolve) => { notify = resolve; });
+  let attempts = 0;
+  replyToChat = () => {
+    attempts++;
+    setImmediate(notify);
+    throw { status: 429 };
+  };
+  const running = runMemberChat(sent);
+  await backoff;
+  const stop = (user) => executeAlemonCommand({ ...user, Platform: "onebot" }, "#停止任务");
+  assert.match((await stop(owner)).output.text.join(""), /当前没有正在运行的任务/);
+  assert.match((await stop(member)).output.text.join(""), /已停止当前这轮 AI 回复/);
+  assert.deepEqual(await running, { next: false, stopped: true });
+  assert.deepEqual(abortAITurns(target), { aborted: 0 });
+  assert.equal(attempts, 1);
+  assert.equal(release.mock.callCount(), 1);
+  assert.deepEqual(sent, []);
+});
+
+test("工具参数格式损坏时不带默认参数执行、不泄露原文，仍会解锁", async (t) => {
+  const execute = t.mock.method(availableTools, "RunServerCommand");
+  const release = t.mock.method(config, "releaseAIToolLoop");
+  const errors = [];
+  t.mock.method(console, "error", (...args) => errors.push(args.join(" ")));
+  for (const bad of ['{"command":"sk-private', "null", "[]"]) {
+    const sent = [];
+    replyToChat = () => ({ tool_calls: [{ id: "invalid", function: {
+      name: "RunServerCommand", arguments: bad,
+    } }] });
+    assert.deepEqual(await runMemberChat(sent), { next: false });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /工具参数.*未执行/);
+    assert.doesNotMatch(sent[0], /sk-private/);
+  }
+  assert.doesNotMatch(errors.join(" "), /sk-private/);
+  assert.equal(release.mock.callCount(), 3);
+  assert.equal(requests.length, 0);
+  assert.equal(execute.mock.callCount(), 0);
+});
+
+test("审核接口暂时不可用时最多重试一次，失败不执行也不泄露错误原文", async () => {
+  verdict = Object.assign(new Error("sk-private"), { status: 503, headers: { "retry-after-ms": 1 } });
+  const result = annotatePermissionBoundary(await run("RunServerCommand", { command: "node --version" }));
+  assert.equal(requests.length, 2);
+  assert.equal(result.success, false);
+  assert.equal(result.exitCode, undefined);
+  assert.equal(result.doNotRetry, true);
+  assert.equal(result.reviewUnavailable, true);
+  assert.match(JSON.stringify(result), /已自动重试 1 次/);
+  assert.doesNotMatch(JSON.stringify(result), /sk-private/);
+});
+
+test("回复已发出后统计、跟进与历史记录异常都不导致重复请求或二次提示", async (t) => {
+  const fail = async () => { throw new Error("sk-private"); };
+  t.mock.method(config, "recordAIContextStats", fail);
+  t.mock.method(config, "markFollowupWatch", fail);
+  t.mock.method(config, "addAIChatHistory", async (_, item) => {
+    if (item.role === "assistant") await fail();
+  });
+  const release = t.mock.method(config, "releaseAIToolLoop");
+  let attempts = 0;
+  replyToChat = () => { attempts++; return { content: "已收到" }; };
+  const sent = [];
+  assert.deepEqual(await runMemberChat(sent), { next: false });
+  assert.equal(attempts, 1);
+  assert.deepEqual(sent, ["已收到"]);
+  assert.equal(release.mock.callCount(), 1);
+});
+
 test("群成员后台任务继承本群授权，覆盖模型伪造的主人和审核群号", { timeout: 10000 }, async () => {
   mode = "capi";
   requests.length = 0;
+  settings.set(`ai:tool:disable:${group}:AgentReviewProjectCommand`, "1");
+  settings.set("ai:tool:disable:another-group:RunServerCommand", "1");
+  replyToChat = (body) => {
+    const names = body.tools.map((tool) => tool.function.name);
+    assert.ok(names.includes("RunServerCommand"));
+    assert.ok(!names.includes("AgentReviewProjectCommand"));
+    return toolReply(body);
+  };
   const { spawnSubAgent } = await import(url("api/sub-agent"));
   const done = new Promise((resolve) => { deliver = resolve; });
   await spawnSubAgent(

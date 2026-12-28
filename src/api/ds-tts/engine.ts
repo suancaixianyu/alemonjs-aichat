@@ -2,7 +2,7 @@
  * 合成编排引擎。
  *
  * 一条文本要走完的路：
- *   归一化 → 缓存查命中 →（串行队列）确保浏览器 → 选/开专用 DS 页面 → 读 token（仅内存）
+ *   串行排队 → 归一化 → 缓存查命中 → 确保浏览器 → 选/开专用 DS 页面 → 读 token（仅内存）
  *   → 投递文本（v1 固定 echo：指令 → 助手回显 → 朗读助手消息）
  *   → 取 message_id → ticket + wss 合成 → PCM→WAV（或 Ogg/Opus→MP3）→ 写缓存
  *
@@ -67,8 +67,17 @@ type AttemptOutcome =
 
 /** 队列登记（携带取消控制器）。 */
 interface QueueEntry {
-  id: string
+  id?: string
+  request: SynthesizeRequest
   controller: AbortController
+}
+
+const resolveInput = (request: SynthesizeRequest, cfg: DsTtsConfigView) => {
+  const normalized = normalizeForSpeech(request.text ?? '', cfg.maxChars)
+  const voice = request.voice || cfg.voice
+  const format: DsTtsFormat = request.format ?? cfg.format
+  const id = cacheId(['voice-v2', voice, format, normalized.text])
+  return { normalized, voice, format, id }
 }
 
 /** 引擎依赖。 */
@@ -147,8 +156,10 @@ export class TtsEngine {
       targets.push(...this.pending)
       if (this.activeEntry !== undefined) targets.push(this.activeEntry)
     } else {
-      targets.push(...this.pending.filter((entry) => entry.id === id))
-      if (this.activeEntry?.id === id) targets.push(this.activeEntry)
+      const matches = (entry: QueueEntry) =>
+        (entry.id ?? resolveInput(entry.request, this.deps.config.current()).id) === id
+      targets.push(...this.pending.filter(matches))
+      if (this.activeEntry && matches(this.activeEntry)) targets.push(this.activeEntry)
     }
     for (const entry of targets) entry.controller.abort()
     return { ok: true, cancelled: targets.length }
@@ -387,8 +398,23 @@ export class TtsEngine {
    */
   async synthesize(request: SynthesizeRequest, external?: AbortSignal): Promise<SynthesizeResult> {
     const started = Date.now()
+    const entry: QueueEntry = { request, controller: new AbortController() }
+    const onExternalAbort = () => entry.controller.abort()
+    if (external?.aborted) onExternalAbort()
+    else external?.addEventListener('abort', onExternalAbort, { once: true })
+    try {
+      return await this.enqueue(entry, () => this.synthesizeQueued(entry, started))
+    } finally {
+      external?.removeEventListener('abort', onExternalAbort)
+    }
+  }
+
+  private async synthesizeQueued(entry: QueueEntry, started: number): Promise<SynthesizeResult> {
+    const { request, controller: { signal } } = entry
+    if (signal.aborted) return { ok: false, code: 'CANCELLED', error: '已取消' }
     const cfg = await this.deps.config.view()
-    const normalized = normalizeForSpeech(request.text ?? '', cfg.maxChars)
+    const { normalized, voice, format, id } = resolveInput(request, cfg)
+    entry.id = id
     if (normalized.text.trim() === '') {
       return {
         ok: false,
@@ -408,11 +434,7 @@ export class TtsEngine {
       }
     }
     const text = normalized.text
-    const voice = request.voice !== undefined && request.voice !== '' ? request.voice : cfg.voice
-    const format: DsTtsFormat = request.format ?? cfg.format
     const regenerate = request.regenerate === true
-    // 旧缓存生成前未切换账号音色，不能继续按请求音色信任它们。
-    const id = cacheId(['voice-v2', voice, format, text])
     const dir = cacheDirPath()
 
     void this.maybePrune(cfg, dir)
@@ -421,6 +443,7 @@ export class TtsEngine {
     // `regenerate` 时刻意跳过这一步 —— 用户就是要再合成一版（DS 每次的声音可能不同）。
     if (shouldReadCache(cfg.cacheEnabled, regenerate)) {
       const hit = await readCache(dir, id)
+      if (signal.aborted) return { ok: false, code: 'CANCELLED', error: '已取消' }
       if (hit !== undefined) {
         this.cacheHits += 1
         const mode: DsTtsResolvedMode = 'echo'
@@ -445,136 +468,122 @@ export class TtsEngine {
     }
     this.cacheMisses += 1
 
-    const entry: QueueEntry = { id, controller: new AbortController() }
-    const signal = entry.controller.signal
-    const deadline = Date.now() + cfg.timeoutMs
-    // 外部取消（工具 exec.signal / 路由断开）直接落到本次任务的内部控制上
-    const onExternalAbort = (): void => {
-      entry.controller.abort()
+    if (signal.aborted) return { ok: false, code: 'CANCELLED', error: '已取消' }
+    const deadline = started + cfg.timeoutMs
+    if (Date.now() >= deadline) {
+      return { ok: false, code: 'SYNTH_FAILED', error: '朗读排队超时，请稍后再试' }
     }
-    if (external?.aborted === true) entry.controller.abort()
-    else external?.addEventListener('abort', onExternalAbort, { once: true })
-
+    const live = await this.deps.config.runtime()
+    const effectiveSessionId = live.chatSessionId !== '' ? live.chatSessionId : cfg.chatSessionId
+    const opened = await this.openPage(cfg, effectiveSessionId)
+    if (!opened.ok) return this.toError(opened)
+    const client = opened.client
     try {
-      return await this.enqueue(entry, async () => {
-      if (signal.aborted) {
-        return { ok: false, code: 'CANCELLED', error: '已取消', detail: '' } satisfies SynthesizeResult
-      }
-      const live = await this.deps.config.runtime()
-      const effectiveSessionId = live.chatSessionId !== '' ? live.chatSessionId : cfg.chatSessionId
-      const opened = await this.openPage(cfg, effectiveSessionId)
-      if (!opened.ok) return this.toError(opened)
-      const client = opened.client
-      try {
-        const tokenResult = await this.takeToken(client)
-        if (!tokenResult.ok) return this.toError(tokenResult)
-        const token = tokenResult.token
+      const tokenResult = await this.takeToken(client)
+      if (!tokenResult.ok) return this.toError(tokenResult)
+      const token = tokenResult.token
 
-        // DS 合成使用账号级音色；切换必须与合成一起串行，避免并发请求串音色。
-        const selected = await dsSetVoice(token, voice, {
-          signal,
-          timeoutMs: Math.min(20000, Math.max(1, deadline - Date.now())),
-        })
-        if (!selected.ok) return this.toError(selected)
-        await this.deps.config.setRuntime({ voicesCache: null })
+      // DS 合成使用账号级音色；切换必须与合成一起串行，避免并发请求串音色。
+      const selected = await dsSetVoice(token, voice, {
+        signal,
+        timeoutMs: Math.min(20000, Math.max(1, deadline - Date.now())),
+      })
+      if (!selected.ok) return this.toError(selected)
+      await this.deps.config.setRuntime({ voicesCache: null })
 
-        const attempt = async (mode: DsTtsResolvedMode): Promise<AttemptOutcome> =>
-          await this.runAttempt(
-            client,
-            token,
-            format,
-            {
-              mode,
-              deliveryText: mode === 'user' ? text : cfg.echoPrompt.replace('{text}', text),
-              waitRole: mode === 'user' ? 'user' : 'assistant',
-              matchText: mode === 'user' ? text : '',
-              knownSessionId: effectiveSessionId,
-            },
-            signal,
-            deadline,
-          )
-
-        // v1 固定 echo，不试 user（会 no_content 且污染会话）
-        const mode: DsTtsResolvedMode = 'echo'
-        const outcome = await attempt(mode)
-
-        if (!outcome.ok) return this.toError(outcome)
-        if (outcome.sessionId !== live.chatSessionId) {
-          await this.deps.config.setRuntime({ chatSessionId: outcome.sessionId })
-        }
-
-        if (outcome.audio.voiceId !== '' && outcome.audio.voiceId !== voice) {
-          return {
-            ok: false,
-            code: 'SYNTH_FAILED',
-            error: 'DS 返回的音色与请求不一致，请重试',
-            detail: `请求音色 ${voice}，实际音色 ${outcome.audio.voiceId}`,
-          } satisfies SynthesizeResult
-        }
-
-        // 内容校验：能拿到正文时，确认要朗读的确实是预期文本（否则可能读错消息）；
-        // 但历史接口这次没给正文时**不判死** —— 合成只需要 message_id，
-        // 服务端自己会取正文，所以"没有正文"只是"无法校验"，不是"不能朗读"。
-        if (outcome.messageContent.trim() === '') {
-          this.deps.log('历史未返回正文，跳过内容校验', { mode, messageId: outcome.messageId })
-        } else if (cfg.echoVerify && !this.looksLikeExpected(text, outcome.messageContent)) {
-          return {
-            ok: false,
-            code: 'SYNTH_FAILED',
-            error:
-              mode === 'echo'
-                ? '模型没有原样复述（长文本更容易走样）。请在设置里调小 maxChars 后分段朗读，或关闭内容校验'
-                : '取到的消息正文与原文不一致，已放弃（可在设置里关闭校验）',
-            detail: `原文 ${text.length.toString()} 字 / 取到 ${outcome.messageContent.length.toString()} 字：${outcome.messageContent.slice(0, 120)}`,
-          } satisfies SynthesizeResult
-        }
-
-        const materialized = await this.materialize(outcome.audio)
-        if (cfg.cacheEnabled) {
-          const meta: Omit<CacheMeta, 'id' | 'bytes' | 'at' | 'ext'> = {
-            voice: outcome.audio.voiceId !== '' ? outcome.audio.voiceId : voice,
+      const attempt = async (mode: DsTtsResolvedMode): Promise<AttemptOutcome> =>
+        await this.runAttempt(
+          client,
+          token,
+          format,
+          {
             mode,
-            format,
-            seconds: materialized.seconds,
-            audioId: outcome.audio.audioId,
-            traceId: outcome.audio.traceId,
-            serverFormat: outcome.audio.serverFormat,
-            text,
-            truncated: normalized.truncated,
-          }
-          try {
-            await writeCache(dir, id, materialized.ext, materialized.bytes, meta)
-          } catch (error) {
-            this.deps.log('写缓存失败', error instanceof Error ? error.message : String(error))
-          }
-        }
-        const seconds = materialized.ext === 'wav' ? wavDurationSeconds(materialized.bytes) : materialized.seconds
-        // 版本令牌取 DS 侧 audio_id：每次合成唯一，于是重新生成必然产生新 URL，
-        // 浏览器不会拿 immutable 的旧缓存糊弄我们。
-        const version = audioVersion(outcome.audio.audioId, Date.now())
-        this.deps.log('合成完成', { id, ext: materialized.ext, bytes: materialized.bytes.length, mode, version, regenerate, note: materialized.note })
+            deliveryText: mode === 'user' ? text : cfg.echoPrompt.replace('{text}', text),
+            waitRole: mode === 'user' ? 'user' : 'assistant',
+            matchText: mode === 'user' ? text : '',
+            knownSessionId: effectiveSessionId,
+          },
+          signal,
+          deadline,
+        )
+
+      // v1 固定 echo，不试 user（会 no_content 且污染会话）
+      const mode: DsTtsResolvedMode = 'echo'
+      const outcome = await attempt(mode)
+
+      if (!outcome.ok) return this.toError(outcome)
+      if (outcome.sessionId !== live.chatSessionId) {
+        await this.deps.config.setRuntime({ chatSessionId: outcome.sessionId })
+      }
+
+      if (outcome.audio.voiceId !== '' && outcome.audio.voiceId !== voice) {
         return {
-          ok: true,
-          id,
-          url: audioUrlWithVersion(id, materialized.ext, version),
-          version,
-          regenerated: regenerate,
-          ext: materialized.ext,
-          bytes: materialized.bytes.length,
-          ms: Date.now() - started,
-          cached: false,
+          ok: false,
+          code: 'SYNTH_FAILED',
+          error: 'DS 返回的音色与请求不一致，请重试',
+          detail: `请求音色 ${voice}，实际音色 ${outcome.audio.voiceId}`,
+        } satisfies SynthesizeResult
+      }
+
+      // 内容校验：能拿到正文时，确认要朗读的确实是预期文本（否则可能读错消息）；
+      // 但历史接口这次没给正文时**不判死** —— 合成只需要 message_id，
+      // 服务端自己会取正文，所以"没有正文"只是"无法校验"，不是"不能朗读"。
+      if (outcome.messageContent.trim() === '') {
+        this.deps.log('历史未返回正文，跳过内容校验', { mode, messageId: outcome.messageId })
+      } else if (cfg.echoVerify && !this.looksLikeExpected(text, outcome.messageContent)) {
+        return {
+          ok: false,
+          code: 'SYNTH_FAILED',
+          error:
+            mode === 'echo'
+              ? '模型没有原样复述（长文本更容易走样）。请在设置里调小 maxChars 后分段朗读，或关闭内容校验'
+              : '取到的消息正文与原文不一致，已放弃（可在设置里关闭校验）',
+          detail: `原文 ${text.length.toString()} 字 / 取到 ${outcome.messageContent.length.toString()} 字：${outcome.messageContent.slice(0, 120)}`,
+        } satisfies SynthesizeResult
+      }
+
+      const materialized = await this.materialize(outcome.audio)
+      if (cfg.cacheEnabled) {
+        const meta: Omit<CacheMeta, 'id' | 'bytes' | 'at' | 'ext'> = {
           voice: outcome.audio.voiceId !== '' ? outcome.audio.voiceId : voice,
           mode,
-          seconds,
+          format,
+          seconds: materialized.seconds,
+          audioId: outcome.audio.audioId,
+          traceId: outcome.audio.traceId,
+          serverFormat: outcome.audio.serverFormat,
           text,
           truncated: normalized.truncated,
-        } satisfies SynthesizeResult
-      } finally {
-        client.close()
+        }
+        try {
+          await writeCache(dir, id, materialized.ext, materialized.bytes, meta)
+        } catch (error) {
+          this.deps.log('写缓存失败', error instanceof Error ? error.message : String(error))
+        }
       }
-      })
+      const seconds = materialized.ext === 'wav' ? wavDurationSeconds(materialized.bytes) : materialized.seconds
+      // 版本令牌取 DS 侧 audio_id：每次合成唯一，于是重新生成必然产生新 URL，
+      // 浏览器不会拿 immutable 的旧缓存糊弄我们。
+      const version = audioVersion(outcome.audio.audioId, Date.now())
+      this.deps.log('合成完成', { id, ext: materialized.ext, bytes: materialized.bytes.length, mode, version, regenerate, note: materialized.note })
+      return {
+        ok: true,
+        id,
+        url: audioUrlWithVersion(id, materialized.ext, version),
+        version,
+        regenerated: regenerate,
+        ext: materialized.ext,
+        bytes: materialized.bytes.length,
+        ms: Date.now() - started,
+        cached: false,
+        voice: outcome.audio.voiceId !== '' ? outcome.audio.voiceId : voice,
+        mode,
+        seconds,
+        text,
+        truncated: normalized.truncated,
+      } satisfies SynthesizeResult
     } finally {
-      external?.removeEventListener('abort', onExternalAbort)
+      client.close()
     }
   }
 

@@ -561,7 +561,7 @@ export const listOpencodeModels = async (
   const availableProviders = connected.size
     ? providers.filter((provider: any) => connected.has(String(provider?.id)))
     : providers;
-  const models = availableProviders.flatMap((provider: any) => {
+  const models: OpencodeModel[] = availableProviders.flatMap((provider: any) => {
     const providerID = String(
       provider?.id || provider?.providerID || "",
     ).trim();

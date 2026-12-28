@@ -106,7 +106,7 @@ export const fetchProviderModels = async (
       throw new Error(`HTTP ${response.status}`);
     }
     const body = (await response.json()) as {
-      data?: Array<{ id?: unknown }>;
+      data?: Array<{ id?: unknown; name?: unknown }>;
       models?: Array<{ id?: unknown; name?: unknown }>;
     };
     const source =

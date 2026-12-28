@@ -84,7 +84,7 @@ export const shouldRunHeartbeat = (
   task: Pick<HeartbeatTask, "mode" | "enabled" | "nextRunAt">,
   now: number,
 ): boolean => {
-  if (task.nextRunAt > now) return false;
+  if (!Number.isFinite(task.nextRunAt) || task.nextRunAt > now) return false;
   if (task.mode === "random" && task.enabled === false) return false;
   return true;
 };
@@ -94,15 +94,16 @@ export const computeNextHeartbeatRunAt = (
   now: number,
   random?: () => number,
 ): number => {
-  if (task.mode === "daily") {
-    return task.nextRunAt + 24 * 60 * 60 * 1000;
-  }
   if (task.mode === "random") {
     const minMs = Number(task.minMs) || MIN_INTERVAL_MS;
     const maxMs = Number(task.maxMs) || minMs;
     return computeRandomNextRunAt(now, minMs, maxMs, task.ceilingMs, random);
   }
-  return task.nextRunAt + Number(task.value);
+  // 会话长时间繁忙时只执行一次心跳，按原定节奏跳到下一个未来时刻。
+  const interval = task.mode === "daily" ? 24 * 60 * 60 * 1000 : Number(task.value);
+  if (!Number.isSafeInteger(interval) || interval <= 0) return now + MIN_INTERVAL_MS;
+  const steps = Math.max(1, Math.floor((now - task.nextRunAt) / interval) + 1);
+  return task.nextRunAt + interval * steps;
 };
 
 export type ClampRandomRangeInput = {

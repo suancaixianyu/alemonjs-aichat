@@ -144,7 +144,7 @@ export interface SynthesizeOk {
   /** 本次是否是调用方显式要求的重新生成。 */
   regenerated: boolean
   /** 文件扩展名：wav / mp3 / opus。 */
-  ext: string
+  ext: AudioExt
   /** 音频字节数。 */
   bytes: number
   /** 本次耗时毫秒（命中缓存时很小）。 */

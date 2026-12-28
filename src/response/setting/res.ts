@@ -4,7 +4,8 @@ import { useMessage } from "@src/utils/command-message";
 import { log } from "console";
 import { getAiChatConfigValue } from "@src/config/app";
 import { getLockedAIMessage, resolveAISelection } from "@src/api/ai-lock";
-import { AGENT_SWITCH_COMMAND, hasGroupFullAccess, sessionPermissionKey } from "@src/api/group-full-access";
+import { settingCommands as commands } from "@src/utils/command-patterns";
+import { hasGroupFullAccess, sessionPermissionKey } from "@src/api/group-full-access";
 import {
   fetchProviderModels,
   formatModelListMessage,
@@ -30,14 +31,6 @@ import {
 const value = getAiChatConfigValue();
 
 const selects = onSelects(["message.create", "private.message.create"]);
-// inline regex checks are used in-place; keep `test` as shorthand
-const test = /(\/|#)测试$/i;
-const capiContextLimitCommand =
-  /^(#|\/)设置(AI)?上下文(长度)? ?([0-9]+)(k|m)$/i;
-// 例: /设置识图ai gpt4v  /配置ocr xxx  /设置识图 关闭
-const ocrAICommand = /^(#|\/)(配|配置|设置)(ocr|识图)(ai)?\s*(.*)$/i;
-// 例: /设置文件 开启  /设置文件 关闭  /设置文件
-const fileMessageCommand = /^(#|\/)设置文件\s*(.*)$/i;
 
 const parseHeartbeatTime = (value: string) => {
   const dailyMatch = value.trim().match(/^(?:每天\s*)?(\d{1,2}):(\d{2})$/);
@@ -94,7 +87,7 @@ export default onResponse(selects, async (e, next) => {
   const [message] = useMessage(e);
 
   // 测试
-  if (test.test(e.msg)) {
+  if (commands.testMessage.test(e.msg)) {
     // console.log(
     //   "测试调用",
     //   await availableTools.MemoryOperation({
@@ -129,84 +122,66 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  // 添加提示词
-  if (/(\/|#)添加提示词$/i.test(e.msg)) {
-    message.send(
-      format(Text("请按照 格式：/添加提示词 <名称> <内容> 进行添加")),
-    );
-    return;
-  }
-
-  // 处理添加提示词
-  if (/(\/|#)添加提示词 (\S+) ([\s\S]+)/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)添加提示词 (\S+) ([\s\S]+)/i);
-    if (!match) {
-      message.send(
-        format(
-          Text("格式错误，请按照 格式：/添加提示词 <名称> <内容> 进行添加"),
-        ),
-      );
+  const addPrompt = e.msg.match(commands.addPrompt);
+  if (addPrompt) {
+    const [, name, content] = addPrompt;
+    if (!name || !content?.trim()) {
+      await message.send(format(Text("用法：/添加提示词 <名称> <内容>")));
       return;
     }
-    const [, , name, content] = match;
     await redisClient.addPrompt(name, content);
-    message.send(format(Text(`提示词 ${name} 添加成功！`)));
+    await message.send(format(Text(`提示词 ${name} 添加成功！`)));
     return;
   }
 
-  // 删除提示词
-  if (/(\/|#)(删除)(提示词|提示词列表) ?(.*)/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(删除)(提示词|提示词列表) ?(.*)/i);
-    if (!match) {
-      message.send(
-        format(Text("格式错误，请按照 格式：/删除提示词 <名称> 进行删除")),
-      );
+  const deletePrompt = e.msg.match(commands.deletePrompt);
+  if (deletePrompt) {
+    const name = deletePrompt[1].trim();
+    if (!name) {
+      await message.send(format(Text("用法：/删除提示词 <名称>")));
       return;
     }
-    const [, , , , name] = match;
-    await redisClient.deletePrompt(name);
-    message.send(format(Text(`提示词 ${name} 删除成功！`)));
+    const removed = await redisClient.deletePrompt(name);
+    await message.send(format(Text(removed ? `提示词 ${name} 删除成功！` : `未找到提示词 ${name}`)));
     return;
   }
 
   // 切换提示词
-  if (/(\/|#)(切换|设置)提示词 ?(.*)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(切换|设置)提示词 ?(.*)$/i);
-    if (!match) {
-      message.send(
-        format(Text("格式错误，请按照 格式：/切换提示词 <名称> 进行切换")),
-      );
+  const switchPrompt = e.msg.match(commands.switchPrompt);
+  if (switchPrompt) {
+    const name = switchPrompt[1].trim();
+    // switchPrompt(guid, "") 会清空已选提示词。省略名称时仅展示可选项。
+    if (!name) {
+      const names = await redisClient.getPromptList();
+      await message.send(format(Text(names.length
+        ? `可选提示词：\n${names.join("\n")}\n使用 /切换提示词 <名称> 进行切换。`
+        : "暂无提示词，请先使用 /添加提示词 <名称> <内容>。")));
       return;
     }
-    const [, , , name] = match;
     const prompt = await redisClient.switchPrompt(e.guid, name);
-    message.send(
-      format(Text(`已切换到提示词 ${name} !\n`), Text(prompt || "")),
-    );
+    if (prompt === null) {
+      await message.send(format(Text(`未找到提示词 ${name}，可发送 /提示词列表 查看。`)));
+      return;
+    }
+    await message.send(format(Text(`已切换到提示词 ${name} !\n`), Text(prompt)));
     return;
   }
 
   // 清空提示词
-  if (/(\/|#)清空提示词$/i.test(e.msg)) {
+  if (commands.clearPrompt.test(e.msg)) {
     await redisClient.switchPrompt(e.guid, "");
     message.send(format(Text("已清空提示词 !")));
     return;
   }
 
   // 删除AI配置（名称 / #ai列表 序号 / 范围 / 批量，对齐锁定 AI）
-  if (/(\/|#)删除ai\s+(.+)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)删除ai\s+(.+)$/i);
-    if (!match) {
-      message.send(
-        format(
-          Text(
-            "格式错误，请按照 格式：/删除ai [名称|序号|1-3] 进行删除（序号以 #ai列表 为准）",
-          ),
-        ),
-      );
+  const deleteAI = e.msg.match(commands.deleteAI);
+  if (deleteAI) {
+    const rawSelection = deleteAI[1]?.trim();
+    if (!rawSelection) {
+      await message.send(format(Text("用法：/删除ai <名称|序号|1-3>，序号以 #ai列表 为准。")));
       return;
     }
-    const rawSelection = String(match[2] || "").trim();
     const aiList = await redisClient.getAIList();
     const selection = resolveAISelection(rawSelection, aiList);
     if (!selection.ok) {
@@ -256,8 +231,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置好感度开关
-  if (/(\/|#)(开启|启用|关闭|禁用)好感度$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|启用|关闭|禁用)好感度$/i);
+  if (commands.affection.test(e.msg)) {
+    const match = e.msg.match(commands.affection);
     if (!match) {
       message.send(
         format(
@@ -274,8 +249,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置聊天开关 ,发送开启聊天时, 获取ai列表的第一个ai配置, 并切换到该配置
-  if (/(\/|#)(开启|关闭)(全部)?聊天$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)(全部)?聊天$/i);
+  if (commands.chat.test(e.msg)) {
+    const match = e.msg.match(commands.chat);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/开启聊天 或 /关闭聊天 进行设置")),
@@ -339,12 +314,12 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置图床开关
-  if (/(\/|#)(开启|关闭)图床$/i.test(e.msg)) {
+  if (commands.imageHost.test(e.msg)) {
     if (!e.IsMaster) {
       message.send(format(Text("仅管理员可设置全局图床开关。")));
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)图床$/i);
+    const match = e.msg.match(commands.imageHost);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/开启图床 或 /关闭图床 进行设置")),
@@ -364,7 +339,7 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  const relay = e.msg.match(/^[#\/](开启|关闭)图片中转$/);
+  const relay = e.msg.match(commands.imageRelay);
   if (relay) {
     if (!e.IsMaster) {
       message.send(format(Text("仅管理员可设置图片中转。")));
@@ -379,12 +354,12 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置当前 AI 配置的 HTTP 代理开关
-  if (/^(\/|#)(开启|关闭)代理$/i.test(e.msg)) {
+  if (commands.proxy.test(e.msg)) {
     if (!e.IsMaster) {
       message.send(format(Text("仅管理员可设置当前 AI 的代理开关。")));
       return;
     }
-    const match = e.msg.match(/^(\/|#)(开启|关闭)代理$/i);
+    const match = e.msg.match(commands.proxy);
     if (!match) return;
     const enable = match[2] === "开启";
     if (enable && !String(getAiChatConfigValue().httpProxy || "").trim()) {
@@ -414,12 +389,12 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 工具调用专用代理。必须写在「开启工具 <名称>」之前，避免把「代理」当成工具名。
-  if (/^(\/|#)(开启|关闭)工具代理$/i.test(e.msg)) {
+  if (commands.toolProxy.test(e.msg)) {
     if (!e.IsMaster) {
       message.send(format(Text("仅管理员可设置工具代理。")));
       return;
     }
-    const match = e.msg.match(/^(\/|#)(开启|关闭)工具代理$/i);
+    const match = e.msg.match(commands.toolProxy);
     if (!match) return;
     const enable = match[2] === "开启";
     if (enable && !String(getAiChatConfigValue().httpProxy || "").trim()) {
@@ -446,7 +421,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 工具下发模式：动态（search_tools 按需加载）/ 全量直传
-  if (/^(\/|#)工具搜索模式(动态|全量)$/i.test(e.msg) && e.IsMaster) {
+  if (commands.toolSearchMode.test(e.msg) && e.IsMaster) {
     const full = e.msg.endsWith("全量");
     await redisClient.setToolSearchMode(e.guid, full ? "full" : "dynamic");
     await redisClient.clearLoadedToolNames(e.guid);
@@ -457,8 +432,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置工具开关
-  if (/(\/|#)(开启|关闭)(MCP)?工具$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)(MCP)?工具$/i);
+  if (commands.toolSwitch.test(e.msg)) {
+    const match = e.msg.match(commands.toolSwitch);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/开启工具 或 /关闭工具 进行设置")),
@@ -479,8 +454,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置聊天频率限制
-  if (/(\/|#)(开启|关闭)限制([0-9]+)?$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)限制([0-9]+)?$/i);
+  if (commands.rateLimit.test(e.msg)) {
+    const match = e.msg.match(commands.rateLimit);
     if (!match) {
       message.send(
         format(
@@ -508,9 +483,10 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置携带的聊天记录条数
-  if (/^(\/|#)设置聊天记录\s*(\d+)?$/i.test(e.msg)) {
-    if (!e.IsMaster) {
-      message.send(format(Text("仅管理员可设置聊天记录条数。")));
+  const history = e.msg.match(commands.chatHistory);
+  if (history) {
+    if (e.IsMaster !== true) {
+      await message.send(format(Text("仅主人可设置聊天记录条数。")));
       return;
     }
     if (
@@ -522,19 +498,10 @@ export default onResponse(selects, async (e, next) => {
       );
       return;
     }
-    const match = e.msg.match(/^(\/|#)设置聊天记录\s*(\d+)?$/i);
-    // 不带数字时只提示格式，不能把「空」当成 0 直接关掉
-    if (!match || match[2] === undefined) {
-      message.send(
-        format(Text("格式：#设置聊天记录 <0-20>\n0 表示不携带，默认 3 条。")),
-      );
-      return;
-    }
-    const num = Math.floor(Number(match[2]));
-    if (!Number.isFinite(num) || num < 0 || num > 20) {
-      message.send(
-        format(Text("格式：#设置聊天记录 <0-20>\n0 表示不携带，默认 3 条。")),
-      );
+    const input = history[1].trim();
+    const num = Number(input);
+    if (!/^\d+$/.test(input) || num > 20) {
+      await message.send(format(Text("用法：#设置聊天记录 <0-20>\n0 表示不携带，默认 3 条。")));
       return;
     }
     const saved = await redisClient.setChatContextCount(e.guid, num);
@@ -550,8 +517,8 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
   // 设置图床
-  if (/(\/|#)切换图床(.*)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)切换图床(.*)$/i);
+  if (commands.switchImageHost.test(e.msg)) {
+    const match = e.msg.match(commands.switchImageHost);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/切换图床 <图床名称> 进行设置")),
@@ -572,8 +539,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 修改指定ai的模型
-  if (/(\/|#)修改 ?(.+) ?模型 ?(.+)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)修改 ?(.+) ?模型 ?(.+)$/i);
+  if (commands.editModel.test(e.msg)) {
+    const match = e.msg.match(commands.editModel);
     if (!match) {
       message.send(
         format(
@@ -637,31 +604,26 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 切换当前ai的模型
-  if (/(\/|#)切换模型 ?(.+)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)切换模型 ?(.+)$/i);
-    if (!match) {
-      message.send(
-        format(Text("格式错误，请按照 格式：/切换模型 <模型名称> 进行设置")),
-      );
+  const switchModel = e.msg.match(commands.switchModel);
+  if (switchModel) {
+    const modelName = switchModel[1].trim();
+    if (!modelName) {
+      await message.send(format(Text("用法：/切换模型 <模型名称>")));
       return;
     }
-    const [, , modelName] = match;
-    const aiInfo = await redisClient.switchCurrentAIModel(
-      e.guid,
-      modelName.trim(),
-    );
+    const aiInfo = await redisClient.switchCurrentAIModel(e.guid, modelName);
     if (!aiInfo) {
       message.send(format(Text(`当前没有可用的 AI 配置！`)));
       return;
     }
     message.send(
-      format(Text(`已将当前 AI 配置的模型 ID 切换为 ${modelName.trim()} !`)),
+      format(Text(`已将当前 AI 配置的模型 ID 切换为 ${modelName} !`)),
     );
     return;
   }
 
   // 拉取当前会话所选 AI 配置的厂商模型列表（仅主人）
-  if (/^(\/|#)模型列表$/i.test(e.msg)) {
+  if (commands.modelList.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -696,8 +658,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置识图/OCR 专用 AI（纯文本模型看图时调用）
-  if (ocrAICommand.test(e.msg)) {
-    const match = e.msg.match(ocrAICommand);
+  if (commands.ocrAI.test(e.msg)) {
+    const match = e.msg.match(commands.ocrAI);
     if (!match) {
       message.send(
         format(
@@ -783,14 +745,16 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置文件消息处理开关
-  if (fileMessageCommand.test(e.msg)) {
-    const match = e.msg.match(fileMessageCommand);
-    const rawArg = ((match && match[2]) || "").trim();
-    const current = await redisClient.getFileMessageSwitch(e.guid);
-
-    // 无参数：查看当前状态
-    if (!rawArg) {
-      message.send(
+  const fileMessage = e.msg.match(commands.fileMessage);
+  if (fileMessage) {
+    const [, enable, disable, invalid] = fileMessage;
+    if (invalid) {
+      await message.send(format(Text("格式错误，请使用：/设置文件 开启 或 /设置文件 关闭")));
+      return;
+    }
+    if (!enable && !disable) {
+      const current = await redisClient.getFileMessageSwitch(e.guid);
+      await message.send(
         format(
           Text(
             [
@@ -805,27 +769,16 @@ export default onResponse(selects, async (e, next) => {
       return;
     }
 
-    // 开启
-    if (/^(开启|打开|启用|on|enable|1)$/i.test(rawArg)) {
-      await redisClient.setFileMessageSwitch(e.guid, true);
-      message.send(format(Text("已开启文件消息处理，用户发送的文件将交给 AI 处理。")));
-      return;
-    }
-
-    // 关闭
-    if (/^(关闭|关掉|停用|off|disable|0)$/i.test(rawArg)) {
-      await redisClient.setFileMessageSwitch(e.guid, false);
-      message.send(format(Text("已关闭文件消息处理，文件消息将不再交给 AI。")));
-      return;
-    }
-
-    message.send(format(Text("格式错误，请使用：/设置文件 开启 或 /设置文件 关闭")));
+    await redisClient.setFileMessageSwitch(e.guid, Boolean(enable));
+    await message.send(format(Text(enable
+      ? "已开启文件消息处理，用户发送的文件将交给 AI 处理。"
+      : "已关闭文件消息处理，文件消息将不再交给 AI。")));
     return;
   }
 
   // 设置 CAPI 自动压缩上下文长度
-  if (capiContextLimitCommand.test(e.msg)) {
-    const match = e.msg.match(capiContextLimitCommand);
+  if (commands.contextLimit.test(e.msg)) {
+    const match = e.msg.match(commands.contextLimit);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/设置AI上下文长度 512k 进行设置")),
@@ -854,8 +807,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置复杂输出开关
-  if (/(\/|#)(关闭|开启)复杂(输出|回复)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(关闭|开启)复杂(输出|回复)$/i);
+  if (commands.complexReply.test(e.msg)) {
+    const match = e.msg.match(commands.complexReply);
     if (!match) {
       message.send(
         format(
@@ -874,15 +827,11 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置R18开关
-  if (
-    /(\/|#)(关闭|禁止|不可以|不允许|开启|可以|允许)(涩涩|色色)$/i.test(e.msg)
-  ) {
+  if (commands.r18.test(e.msg)) {
     if (!e.IsMaster) {
       return;
     }
-    const match = e.msg.match(
-      /(\/|#)(关闭|禁止|不可以|不允许|开启|可以|允许)(涩涩|色色)$/i,
-    );
+    const match = e.msg.match(commands.r18);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/禁止涩涩 或 /可以涩涩 进行设置")),
@@ -908,7 +857,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置主动搭话
-  if (/(\/|#)关闭心跳$/i.test(e.msg)) {
+  if (commands.closeHeartbeat.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -918,12 +867,12 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)设置心跳\s+(.+)$/i.test(e.msg)) {
+  if (commands.setHeartbeat.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)设置心跳\s+(.+)$/i);
+    const match = e.msg.match(commands.setHeartbeat);
     const parsed = match ? parseHeartbeatTime(match[2]) : null;
     if (!parsed) {
       await message.send(
@@ -961,7 +910,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // ---------- 随机心跳（指令表 v2） ----------
-  if (/(\/|#)心跳状态$/i.test(e.msg)) {
+  if (commands.heartbeatStatus.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -971,7 +920,7 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)开启随机心跳$/i.test(e.msg)) {
+  if (commands.enableRandomHeartbeat.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -1001,7 +950,7 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)关闭随机心跳$/i.test(e.msg)) {
+  if (commands.disableRandomHeartbeat.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -1016,12 +965,12 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)设置随机心跳\s+(.+)$/i.test(e.msg)) {
+  if (commands.randomHeartbeat.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)设置随机心跳\s+(.+)$/i);
+    const match = e.msg.match(commands.randomHeartbeat);
     const range = match ? parseRandomRange(match[2]) : null;
     if (!range) {
       await message.send(
@@ -1076,12 +1025,12 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)随机心跳上限\s+(.+)$/i.test(e.msg)) {
+  if (commands.randomLimit.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)随机心跳上限\s+(.+)$/i);
+    const match = e.msg.match(commands.randomLimit);
     const parsed = match ? parseDurationMs(match[2].trim()) : null;
     if (!parsed) {
       await message.send(format(Text("格式错误，可使用：#随机心跳上限 6h")));
@@ -1110,12 +1059,12 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)随机心跳下次\s+(.+)$/i.test(e.msg)) {
+  if (commands.randomNext.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)随机心跳下次\s+(.+)$/i);
+    const match = e.msg.match(commands.randomNext);
     const parsed = match ? parseDurationMs(match[2].trim()) : null;
     if (!parsed) {
       await message.send(format(Text("格式错误，可使用：#随机心跳下次 30m")));
@@ -1142,12 +1091,12 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)随机心跳权限\s+(.+)$/i.test(e.msg)) {
+  if (commands.randomPermission.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)随机心跳权限\s+(.+)$/i);
+    const match = e.msg.match(commands.randomPermission);
     const mode = match ? parsePermissionMode(match[2]) : null;
     if (!mode) {
       await message.send(
@@ -1172,12 +1121,12 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 心跳模型：绑定 #ai列表 中的配置，仅心跳触发时使用，不改群当前 AI
-  if (/(\/|#)随机心跳模型(?:\s+(.*))?$/i.test(e.msg)) {
+  if (commands.randomModel.test(e.msg)) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)随机心跳模型(?:\s+(.*))?$/i);
+    const match = e.msg.match(commands.randomModel);
     const rawArg = String((match && match[2]) || "").trim();
     const task = await redisClient.getHeartbeatTask(e.guid);
     if (!task) {
@@ -1280,8 +1229,8 @@ export default onResponse(selects, async (e, next) => {
     return;
   }
 
-  if (/(\/|#)(关闭|开启)主动(搭话|回复)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(关闭|开启)主动(搭话|回复)$/i);
+  if (commands.proactive.test(e.msg)) {
+    const match = e.msg.match(commands.proactive);
     if (!match) {
       message.send(
         format(
@@ -1300,8 +1249,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置深度思考开关（开启→medium，关闭→none）
-  if (/(\/|#)(开启|关闭)深度思考$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)深度思考$/i);
+  if (commands.deepThought.test(e.msg)) {
+    const match = e.msg.match(commands.deepThought);
     if (!match) {
       message.send(
         format(
@@ -1328,8 +1277,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 查询 / 设置思考深度档位（群聊与私聊均可用；改档位仅主人）
-  if (/^(\/|#)思考深度(?:\s+(\S+))?$/i.test(e.msg)) {
-    const match = e.msg.match(/^(\/|#)思考深度(?:\s+(\S+))?$/i);
+  if (commands.effort.test(e.msg)) {
+    const match = e.msg.match(commands.effort);
     const levelArg = match?.[2]?.trim();
     if (!levelArg) {
       const current = await redisClient.getDeepThoughtEffort(e.guid);
@@ -1371,8 +1320,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 添加正则规则
-  if (/(\/|#)添加正则规则 (.+)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)添加正则规则 (.+)$/i);
+  if (commands.addRegex.test(e.msg)) {
+    const match = e.msg.match(commands.addRegex);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/添加正则规则 <正则表达式> 进行添加")),
@@ -1390,8 +1339,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 删除正则规则
-  if (/(\/|#)(删除|移除)正则规则 (.+)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(删除|移除)正则规则 (.+)$/i);
+  if (commands.deleteRegex.test(e.msg)) {
+    const match = e.msg.match(commands.deleteRegex);
     if (!match) {
       message.send(
         format(Text("格式错误，请按照 格式：/删除正则规则 <规则序号或内容> 进行删除")),
@@ -1409,7 +1358,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 查看正则规则列表
-  if (/(\/|#)正则规则列表$/i.test(e.msg)) {
+  if (commands.listRegex.test(e.msg)) {
     const rules = await redisClient.getRegexRules(e.guid);
     if (rules.length === 0) {
       message.send(format(Text("当前没有配置任何正则触发规则。")));
@@ -1423,15 +1372,15 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 清空正则规则
-  if (/(\/|#)清空正则规则$/i.test(e.msg)) {
+  if (commands.clearRegex.test(e.msg)) {
     await redisClient.clearRegexRules(e.guid);
     message.send(format(Text("已清空所有正则触发规则！")));
     return;
   }
 
   // 设置仅艾特触发
-  if (/(\/|#)(开启|关闭)仅艾特触发$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)仅艾特触发$/i);
+  if (commands.mentionOnly.test(e.msg)) {
+    const match = e.msg.match(commands.mentionOnly);
     if (!match) {
       message.send(
         format(
@@ -1450,8 +1399,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 设置 bot 信息获取方式
-  if (/(\/|#)(开启|关闭)bot信息$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)(开启|关闭)bot信息$/i);
+  if (commands.botInfo.test(e.msg)) {
+    const match = e.msg.match(commands.botInfo);
     if (!match) {
       message.send(
         format(
@@ -1477,7 +1426,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 获取所有ai工具列表
-  if (/(\/|#)工具列表$/i.test(e.msg)) {
+  if (commands.listTools.test(e.msg)) {
     const tools = await redisClient.getAllToolStatus(e.guid);
     log("工具列表：", Object.entries(tools));
     const toolList = Object.entries(tools)
@@ -1489,11 +1438,11 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制工具提示开关
-  if (/(\/|#)(开启|关闭)工具(调用)?提示$/i.test(e.msg)) {
+  if (commands.toolPrompt.test(e.msg)) {
     if (!e.IsMaster) {
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示$/i);
+    const match = e.msg.match(commands.toolPrompt);
     if (!match) {
       message.send(
         format(
@@ -1512,11 +1461,11 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制工具提示撤回开关
-  if (/(\/|#)(开启|关闭)工具(调用)?提示撤回$/i.test(e.msg)) {
+  if (commands.toolPromptRevoke.test(e.msg)) {
     if (!e.IsMaster) {
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示撤回$/i);
+    const match = e.msg.match(commands.toolPromptRevoke);
     if (!match) {
       message.send(
         format(
@@ -1537,11 +1486,11 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制工具调用提示详情开关
-  if (/(\/|#)(开启|关闭)工具(调用)?提示详情$/i.test(e.msg)) {
+  if (commands.toolPromptDetail.test(e.msg)) {
     if (!e.IsMaster) {
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)工具(调用)?提示详情$/i);
+    const match = e.msg.match(commands.toolPromptDetail);
     if (!match) {
       message.send(
         format(
@@ -1562,11 +1511,11 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制工具调用前 content 发送开关
-  if (/(\/|#)(开启|关闭)工具调用内容$/i.test(e.msg)) {
+  if (commands.toolContent.test(e.msg)) {
     if (!e.IsMaster) {
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)工具调用内容$/i);
+    const match = e.msg.match(commands.toolContent);
     if (!match) {
       message.send(
         format(
@@ -1587,7 +1536,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制 agent 和服务器管理工具权限
-  const agentSwitch = e.msg.match(AGENT_SWITCH_COMMAND);
+  const agentSwitch = e.msg.match(commands.agent);
   if (agentSwitch) {
     if (e.IsMaster !== true) {
       await message.send(format(Text("该指令仅主人可用")));
@@ -1606,40 +1555,26 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 控制工具开关
-  if (/(\/|#)(开启|关闭)工具(.*)$/i.test(e.msg)) {
-    if (!e.IsMaster) {
+  const namedTool = e.msg.match(commands.namedTool);
+  if (namedTool) {
+    if (e.IsMaster !== true) {
+      await message.send(format(Text("该指令仅主人可用")));
       return;
     }
-    const match = e.msg.match(/(\/|#)(开启|关闭)工具(.*)$/i);
-    if (!match) {
-      message.send(
-        format(
-          Text(
-            "格式错误，请按照 格式：/开启工具 <工具名称> 或 /关闭工具 <工具名称> 进行设置",
-          ),
-        ),
-      );
-      return;
-    }
-    const [, , action, toolName] = match;
-    const enable = action === "开启";
-
-    if (enable) {
-      redisClient.enableTool(e.guid, toolName.trim());
+    const action = namedTool[2];
+    const toolName = namedTool[3].trim();
+    if (action === "开启") {
+      await redisClient.enableTool(e.guid, toolName);
     } else {
-      {
-        redisClient.disableTool(e.guid, toolName.trim());
-      }
+      await redisClient.disableTool(e.guid, toolName);
     }
-    message.send(
-      format(Text(`已${enable ? "开启" : "关闭"}工具 ${toolName.trim()} !`)),
-    );
+    await message.send(format(Text(`已${action}工具 ${toolName} !`)));
     return;
   }
 
   // 设置渲染精度（中:80%, 高:100%, 超高:120%）
-  if (/(\/|#)设置渲染精度\s*(中|高|超高)$/i.test(e.msg)) {
-    const match = e.msg.match(/(\/|#)设置渲染精度\s*(中|高|超高)$/i);
+  if (commands.renderPrecision.test(e.msg)) {
+    const match = e.msg.match(commands.renderPrecision);
     if (!match) return;
     const level = match[2];
     await redisClient.setRenderPrecision(e.guid, level);

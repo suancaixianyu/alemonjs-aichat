@@ -1,3 +1,5 @@
+import { formatAIError, parseToolArguments } from "@src/api/ai-request";
+import { normalizeAssistantToolCalls, requestCapiCompletion } from "./capi-request";
 import { appendForwards } from "./forward";
 import {
   extractTextToolCalls,
@@ -37,7 +39,7 @@ import {
 } from "@src/api/fileMessage";
 import errorimg from "@src/assets/error.png";
 import { buildXianyuGameSession } from "@src/api/xianyu-game";
-import { isNonVisionModel } from "./getChatConfig";
+import { isNonVisionModel, passesReplyChance } from "./getChatConfig";
 import {
   annotatePermissionBoundary,
   buildUserPermissionPrompt,
@@ -250,20 +252,9 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     // 文件消息直接响应, 不做概率过滤
     console.log("文件消息, 直接触发AI回复");
   } else {
-    // 当e.at不存在时,只给20%概率继续执行, 当e.at存在时,概率为40%,当e.atBot存在时,概率为100%
-    const rand = Math.random();
-
-    if (e.Name !== "private.message.create") {
-      if (proactiveSwitch !== "1" && e.at && !e.atBot) {
-        console.log("未开启主动搭话, 跳过AI回复");
-        next();
-        return;
-      }
-      if ((!e.at && rand > 0.1) || (e.at && !e.atBot && rand > 0.2)) {
-        console.log("跳过AI回复");
-        next();
-        return;
-      }
+    if (!passesReplyChance(e, proactiveSwitch)) {
+      next();
+      return;
     }
   }
 
@@ -430,7 +421,10 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       { ...usermessage },
     ]);
 
-    const isTool = await redisClient.getToolSwitch(e.guid);
+    const [isTool, toolStatus] = await Promise.all([
+      redisClient.getToolSwitch(e.guid),
+      redisClient.getAllToolStatus(e.guid),
+    ]);
 
     const createParams: any = {
       model: config.model,
@@ -442,15 +436,13 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       store: redisClient,
       mode: await redisClient.getToolSearchMode(e.guid),
       toolSwitch: isTool,
-      availableTools: (await redisClient.getAvailableTools(e.guid)).filter(
+      availableTools: (await redisClient.getAvailableTools(e.guid, toolStatus)).filter(
         (tool) =>
           isNonVisionModel(config.model) ||
           tool.function?.name !== "DescribeImage",
       ),
       allTools: tools,
-      disabledToolNames: Object.entries(
-        await redisClient.getAllToolStatus(e.guid),
-      )
+      disabledToolNames: Object.entries(toolStatus)
         .filter(([, status]) => status === "1")
         .map(([name]) => name),
     });
@@ -465,66 +457,23 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
 
     createParams["stream"] = true;
 
-    const stream = (await openai.chat.completions.create(createParams)) as any;
-
-    let fullContent = "";
-    let toolCalls: any[] = [];
-
-    for await (const chunk of stream) {
-      const delta = chunk.choices?.[0]?.delta;
-      if (!delta) continue;
-
-      if (delta.content) {
-        fullContent += delta.content;
-      }
-
-      if (delta.tool_calls) {
-        for (const tc of delta.tool_calls) {
-          if (tc.index !== undefined) {
-            if (!toolCalls[tc.index]) {
-              toolCalls[tc.index] = {
-                id: tc.id || "",
-                type: "function",
-                function: { name: "", arguments: "" },
-              };
-            }
-            if (tc.id) toolCalls[tc.index].id = tc.id;
-            if (tc.function?.name)
-              toolCalls[tc.index].function.name += tc.function.name;
-            if (tc.function?.arguments)
-              toolCalls[tc.index].function.arguments += tc.function.arguments;
-          }
-        }
-      }
-    }
-
-    const normalizeToolCalls = (items: any[]) =>
-      (Array.isArray(items) ? items : [])
-        .filter((item) => item?.function?.name)
-        .map((item, index) => ({
-          id: String(item.id || "").trim() || `call_${Date.now()}_${index}`,
-          type: item.type || "function",
-          function: {
-            name: String(item.function.name),
-            arguments:
-              typeof item.function.arguments === "string"
-                ? item.function.arguments
-                : JSON.stringify(item.function.arguments ?? {}),
-          },
-        }));
+    const completion = await requestCapiCompletion({ client: openai, params: createParams });
+    const initialMessage = completion.choices[0].message;
+    let fullContent = initialMessage.content || "";
+    let toolCalls = initialMessage.tool_calls || [];
 
     // 模型把工具调用写进正文（DSML/XML）时，解析成 tool_calls 并剥离标记
     const initialRecovered = extractTextToolCalls(fullContent);
     fullContent = initialRecovered.content;
     if (
       initialRecovered.toolCalls.length &&
-      !normalizeToolCalls(toolCalls).length &&
+      !normalizeAssistantToolCalls(toolCalls).length &&
       Array.isArray(createParams["tools"]) &&
       createParams["tools"].length
     ) {
       toolCalls = initialRecovered.toolCalls;
     }
-    const normalizedInitialToolCalls = normalizeToolCalls(toolCalls);
+    const normalizedInitialToolCalls = normalizeAssistantToolCalls(toolCalls);
 
     let res: any = {
       choices: [
@@ -552,7 +501,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     // 检查是否有工具调用需要处理
     while (res.choices[0].message?.tool_calls?.length) {
       const rawResponseMessage = res.choices[0].message as any;
-      const normalizedToolCalls = normalizeToolCalls(
+      const normalizedToolCalls = normalizeAssistantToolCalls(
         rawResponseMessage?.tool_calls,
       );
 
@@ -585,23 +534,16 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
         ),
       );
       // 30秒后撤回消息
-      setTimeout(() => {
-        message.delete({ messageId: msgId[0].data.message_id });
+      const receipt = msgId?.[0]?.data;
+      const messageId = receipt?.id ?? (receipt && "message_id" in receipt ? receipt.message_id : undefined);
+      if (messageId) setTimeout(() => {
+        void message.delete({ messageId: String(messageId) }).catch(() => console.warn("工具提示撤回失败"));
       }, 30000);
       const toolMessages: any[] = [];
 
       for (const toolCall of responseMessage.tool_calls) {
         const functionName = toolCall.function.name;
-        let functionArgs: any = {};
-
-        try {
-          functionArgs = toolCall.function.arguments
-            ? JSON.parse(toolCall.function.arguments)
-            : {};
-        } catch (err) {
-          console.error(`工具参数解析失败：${functionName}`, functionName === "ManageCredentials" ? "[参数已隐藏]" : err);
-          functionArgs = {};
-        }
+        const functionArgs = parseToolArguments(toolCall.function.arguments);
 
         if (
           functionName === "ScheduleAITask" &&
@@ -719,14 +661,15 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
 
       // 重新请求
       // 重新请求（达到轮数上限时强制收尾）
-      res = await openai.chat.completions.create(
-        turnTools.rounds.prepareParams({
+      res = await requestCapiCompletion({
+        client: openai,
+        params: turnTools.rounds.prepareParams({
           model: config.model,
           messages: messages,
           tools: turnTools.getTurnTools(),
           tool_choice: "auto",
         }),
-      );
+      });
 
       // 检查是否还有工具调用需要处理
       if (!res.choices || res.choices.length === 0) {
@@ -866,10 +809,8 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     }
     return;
   } catch (error) {
-    console.error("AI回复出错", error);
-    // 清理聊天记录
-    await redisClient.clearLastNChatHistory(e.guid, 5);
-    message.send(format(Text("AI回复出错了, 已清理聊天记录~\n" + error)));
-    next();
+    const reason = formatAIError(error);
+    console.error("AI 回复失败", reason);
+    await message.send(format(Text(reason)));
   }
 });

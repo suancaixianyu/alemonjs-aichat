@@ -48,6 +48,14 @@ export const abortAITurns = (options: {
   return { aborted };
 };
 
+export const abortAITurnsForHistory = (guid?: string) => {
+  for (const turn of activeAITurns) {
+    if (!guid || turn.guid === guid) {
+      turn.controller.abort(new Error("当前对话已清空"));
+    }
+  }
+};
+
 export const throwIfAITurnAborted = (signal: AbortSignal) => {
   if (!signal.aborted) return;
 

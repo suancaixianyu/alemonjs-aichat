@@ -21,19 +21,15 @@ type ClientRuntime = Pick<
 
 type ProgressImage = string | Buffer | ArrayBuffer | NodeJS.ArrayBufferView;
 
+export const normalizeProgressImage = (image: ProgressImage): string | Buffer => {
+  if (typeof image === "string" || Buffer.isBuffer(image)) return image;
+  if (image instanceof ArrayBuffer) return Buffer.from(image);
+  return Buffer.from(image.buffer, image.byteOffset, image.byteLength);
+};
+
 const serializeProgressImage = (image: ProgressImage): string => {
-  if (typeof image === "string") return image;
-  if (Buffer.isBuffer(image)) {
-    return `base64://${image.toString("base64")}`;
-  }
-  if (image instanceof ArrayBuffer) {
-    return `base64://${Buffer.from(image).toString("base64")}`;
-  }
-  return `base64://${Buffer.from(
-    image.buffer,
-    image.byteOffset,
-    image.byteLength,
-  ).toString("base64")}`;
+  const data = normalizeProgressImage(image);
+  return typeof data === "string" ? data : `base64://${data.toString("base64")}`;
 };
 
 export const createActiveProgressAPI = (

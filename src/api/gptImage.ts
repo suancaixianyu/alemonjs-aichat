@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { classifyAIError } from "./ai-request";
 
 export type GPTImageRequestMode = "image" | "responses";
 
@@ -208,5 +209,6 @@ export const formatGPTImageError = (error: any, model: string) => {
       "请用 #gpt画图配置 <AI配置编号> <该接口实际支持的图片模型> 重新配置。"
     );
   }
-  return message;
+  if (/sexual/i.test(message)) return "图片内容未通过审核，请调整提示词。";
+  return classifyAIError(error).message;
 };

@@ -98,14 +98,13 @@ test("敏感工具参数、输出和保存后的聊天上下文隐藏凭据原�
   const objects = [{ content: `请保存 ${secret}`, tool_calls: [call] }];
   let history = [{ content: secret }];
   await redactSavedCredentialContext("ManageCredentials", { action: "save", fields: { password: secret } }, { success: true }, objects, {
-    getAIChatHistory: async () => history,
-    setAIChatHistory: async (_guid, messages) => { history = messages; },
+    updateAIChatHistory: async (_guid, merge) => { history = merge(history); },
   }, "private-owner");
   assert.equal(JSON.stringify(objects).includes(secret), false);
   assert.equal(JSON.stringify(history).includes(secret), false);
   const protocol = [{ role: "user", content: "user" }, { role: "assistant", tool_calls: [{ type: "function", id: "id", function: { name: "ManageCredentials", arguments: '{"username":"user"}' } }] }];
   await redactSavedCredentialContext("ManageCredentials", { action: "save", fields: { username: "user" } }, { success: true }, [protocol], {
-    getAIChatHistory: async () => [], setAIChatHistory: async () => {},
+    updateAIChatHistory: async (_guid, merge) => merge([]),
   }, "private-owner");
   assert.equal(protocol[0].role, "user");
   assert.equal(protocol[0].content, "[凭据已隐藏]");

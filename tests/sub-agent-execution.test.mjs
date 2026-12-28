@@ -30,6 +30,7 @@ const redisClient = {
   redis: { get: async (key) => store.get(key), set: async (key, value) => store.set(key, value), zadd: async () => {}, expire: async () => {}, zremrangebyrank: async () => {} },
   getAIConfig: async () => ({ host: "http://test.invalid", key: secret, model: mode === "gemini" ? "gemini-4-hydrogen" : "gpt-5", apiMode: mode === "gemini" ? "capi" : mode, provider: mode === "gemini" ? "gemini" : undefined }),
   getAgentSwitch: async () => "0", getToolStatus: async () => "0", isToolProxyEnabled: async () => false,
+  getAllToolStatus: async () => ({}),
   getDeepThoughtEffort: async () => "high",
 };
 mock.module(url("config"), { defaultExport: redisClient });

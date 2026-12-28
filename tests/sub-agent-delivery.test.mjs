@@ -49,6 +49,7 @@ mock.module("openai", { namedExports: { ...realOpenAI }, defaultExport: class {
   constructor() {
     this.chat = { completions: { create: async (params) => {
       state.requests.push(params);
+      if (state.failure) throw state.failure;
       return { choices: [{ message: { role: "assistant", content: "小咸鱼:查好了，结果是 42" } }] };
     } } };
   }
@@ -65,7 +66,8 @@ const makeDeps = (opts = {}) => {
     text: (v) => ({ type: "Text", value: v }),
     mention: (u) => ({ type: "Mention", value: u }),
     getActiveTurn: opts.getActiveTurn ?? (async () => null),
-    addGuidance: async (guid, data, platform) => { log.guidance.push({ guid, data, platform }); },
+    addGuidance: async (guid, data, platform, turnId, userID) =>
+      log.guidance.push({ guid, data, platform, turnId, userID }),
     addHistory: async (guid, m) => { log.history.push({ guid, m }); },
     sendDirect: async (target, payload) => { log.sent.push({ target, payload }); },
     startTurn: opts.startTurn ?? (async (event, output) => {
@@ -130,18 +132,37 @@ test("报告写入历史前截断到 ≤2000 字符（含截断标记），完�
   assert.ok(delivery.truncateReport(full).length <= 2000);
 });
 
-test("运行中：写入 guidance（system 角色），不额外起一轮", async () => {
-  const { deps, log } = makeDeps({ getActiveTurn: async () => ({ userID: "u9" }) });
+const activeTurn = (userID) => ({ userID, acceptingGuidance: true, turnId: "current" });
+
+test("发起人仍在同一轮：写入 guidance（system 角色），不额外起一轮", async () => {
+  const { deps, log } = makeDeps({ getActiveTurn: async () => activeTurn("u1") });
   await delivery.createSubAgentDelivery(deps).deliver(groupRecord());
   assert.equal(log.turns.length, 0);
   assert.equal(log.sent.length, 0);
   assert.equal(log.guidance.length, 1);
   assert.equal(log.guidance[0].guid, "group-A");
+  assert.equal(log.guidance[0].userID, "u1");
+  assert.equal(log.guidance[0].turnId, "current");
   assert.equal(log.guidance[0].data.capiMessage.role, "system");
 });
 
+test("群内其他人正在执行、原会话已经结束或追加时换轮，仍引用发起消息送达一次", async () => {
+  for (const active of [activeTurn("u9"), { ...activeTurn("u1"), acceptingGuidance: false }, activeTurn("u1")]) {
+    const { deps, log } = makeDeps({ getActiveTurn: async () => active });
+    let attempts = 0;
+    deps.addGuidance = async () => { attempts++; return 0; };
+    await delivery.createSubAgentDelivery(deps).deliver(groupRecord());
+    assert.equal(attempts, active.userID === "u1" && active.acceptingGuidance ? 1 : 0);
+    assert.equal(log.sent.length, 1);
+    assert.equal(log.sent[0].target.replyId, "m-100");
+    assert.equal(log.sent[0].target.userID, "u1");
+    assert.match(log.sent[0].payload.at(-1).value, /1\.0\.97/);
+    assert.equal(log.history.length, 1);
+  }
+});
+
 test("私聊主回合忙碌时完成结果仍立即送达，并标记已投递避免重复", async () => {
-  const { deps, log } = makeDeps({ getActiveTurn: async () => ({ userID: "u2" }) });
+  const { deps, log } = makeDeps({ getActiveTurn: async () => activeTurn("u2") });
   await delivery.createSubAgentDelivery(deps).deliver(privateRecord({ result: "系统检查完成，负载正常。" }));
   assert.equal(log.turns.length, 0);
   assert.equal(log.sent.length, 1);
@@ -201,7 +222,11 @@ test("回到发起会话：群聊引用原消息并 @ 发起人；私聊发给�
 
 test("用户消息与空闲回合竞争：抢锁失败时并入 guidance，不会双回复", async () => {
   // 空闲检查通过后，用户消息先拿到锁 → startTurn 返回 busy
-  const { deps, log } = makeDeps({ startTurn: async (event) => { log.turns.push(event); return { busy: true }; } });
+  let active = null;
+  const { deps, log } = makeDeps({
+    getActiveTurn: async () => active,
+    startTurn: async (event) => { log.turns.push(event); active = activeTurn("u1"); return { busy: true }; },
+  });
   await delivery.createSubAgentDelivery(deps).deliver(groupRecord());
   assert.equal(log.sent.length, 0);
   assert.equal(log.guidance.length, 1);
@@ -214,7 +239,7 @@ test("集成：真实 CApiReply + 共享 NX 锁，报告以 system 注入、回�
     text: (v) => ({ type: "Text", value: v }),
     mention: (u) => ({ type: "Mention", value: u }),
     getActiveTurn: (g, p) => redisClient.getAIToolLoopState(g, p),
-    addGuidance: async (guid, data) => { state.guidance = [...(state.guidance || []), data]; },
+    addGuidance: async (guid, data) => state.guidance.push(data),
     addHistory: async () => undefined,
     sendDirect: async (target, payload) => { sent.push({ target, payload }); },
     startTurn: (event, output) => CApiReply(event, output),
@@ -232,7 +257,7 @@ test("集成：真实 CApiReply + 共享 NX 锁，报告以 system 注入、回�
   assert.equal(state.lock, null);
 
   // 用户回合持有锁时完成 → 不另起回合
-  state.requests = []; state.lock = { guid: "group-A", userID: "u7" };
+  state.requests = []; state.lock = { guid: "group-A", ...activeTurn("u1") };
   const before = sent.length;
   await d.deliver(groupRecord());
   assert.equal(state.requests.length, 0);
@@ -248,4 +273,28 @@ test("SubAgent 工具派遣时记录发起来源（含原消息 ID）", async ()
     const s = (await import("node:fs")).readFileSync(new URL(`../src/response/zreply/${f}.ts`, import.meta.url), "utf8");
     assert.match(s, /functionArgs\.messageId = \(e as any\)\.MessageId/);
   }
+});
+
+test("集成：主模型重试后仍失败，已完成的后台结果与安全提示合并送达一次", async () => {
+  const { deps, log } = makeDeps({ startTurn: CApiReply });
+  state.requests = [];
+  state.history = [];
+  state.lock = null;
+  state.failure = Object.assign(new Error("sk-private"), { status: 503, headers: { "retry-after-ms": "1" } });
+  try {
+    await delivery.createSubAgentDelivery(deps).deliver(groupRecord());
+  } finally {
+    state.failure = undefined;
+  }
+  assert.equal(state.requests.length, 2);
+  assert.equal(state.lock, null);
+  assert.equal(log.sent.length, 1);
+  assert.equal(log.sent[0].target.replyId, "m-100");
+  const text = log.sent[0].payload.map((part) => part.value).join("");
+  assert.match(text, /自动总结失败.*503.*已自动重试 1 次/);
+  assert.match(text, /版本号是 1\.0\.97/);
+  assert.doesNotMatch(text, /sk-private|sub_abcdef/);
+  assert.equal(log.history.length, 1);
+  assert.match(log.history[0].m.content, /1\.0\.97/);
+  assert.doesNotMatch(log.history[0].m.content, /503|sk-private/);
 });

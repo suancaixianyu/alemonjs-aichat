@@ -66,8 +66,8 @@ mock.module(moduleUrl("s3"), { namedExports: {
   },
 } });
 
-const { dsTtsSpeak, resetDsTtsEngineForTests } = await import(moduleUrl("api/ds-tts/index"));
-const { resetDsTtsConfigStoreForTests } = await import(moduleUrl("api/ds-tts/config"));
+const { dsTtsSpeak, getDsTtsEngine, resetDsTtsEngineForTests } = await import(moduleUrl("api/ds-tts/index"));
+const { getDsTtsConfigStore, resetDsTtsConfigStoreForTests } = await import(moduleUrl("api/ds-tts/config"));
 const { cacheDirPath, configFilePath } = await import(moduleUrl("api/ds-tts/paths"));
 const { cacheId, cacheStats, writeCache } = await import(moduleUrl("api/ds-tts/audio/cache"));
 
@@ -119,17 +119,56 @@ test("省略音色时也将账号音色切换到配置值", async () => {
   assert.deepEqual(requests[0].body, { voice_id: "tide" });
 });
 
-test("并发请求不同音色时，账号切换与合成按同一队列执行", async () => {
-  const results = await Promise.all([
-    dsTtsSpeak({ text: "同一句话", voice: "mira" }),
-    dsTtsSpeak({ text: "同一句话", voice: "tide" }),
-  ]);
+test("并发请求不同音色时，账号切换与合成按同一队列执行", async (t) => {
+  const store = getDsTtsConfigStore();
+  const original = store.view.bind(store);
+  const waiting = Promise.withResolvers(), resume = Promise.withResolvers();
+  let reads = 0;
+  t.mock.method(store, "view", async () => {
+    if (++reads === 1) {
+      waiting.resolve();
+      await resume.promise;
+    }
+    return original();
+  });
+  const first = dsTtsSpeak({ text: "同一句话", voice: "mira" });
+  await waiting.promise;
+  const next = dsTtsSpeak({ text: "同一句话", voice: "tide" });
+  try {
+    assert.equal(getDsTtsEngine().queueLength, 1);
+    assert.equal(reads, 1);
+  } finally {
+    resume.resolve();
+  }
+  const results = await Promise.all([first, next]);
   assert.deepEqual(results.map(({ ok, voice }) => ({ ok, voice })), [
     { ok: true, voice: "mira" }, { ok: true, voice: "tide" },
   ]);
   assert.deepEqual(events.filter((event) => /^(set|synth):/.test(event)), [
     "set:mira", "synth:mira", "set:tide", "synth:tide",
   ]);
+});
+
+test("并发相同朗读只合成一次，每个请求都能取回音频", async () => {
+  const results = await Promise.all(Array.from({ length: 6 }, () =>
+    dsTtsSpeak({ text: "复用缓存", voice: "tide" })));
+  assert.ok(results.every((item) => item.ok && item.voice === "tide"));
+  assert.equal(generation, 1);
+  assert.equal(uploads.length, 6);
+  for (const { bytes } of uploads) assert.deepEqual(bytes, uploads[0].bytes);
+});
+
+test("按 ID 取消尚未开始读取配置的排队请求，不影响其他音色", async () => {
+  const engine = getDsTtsEngine();
+  const first = dsTtsSpeak({ text: "先执行", voice: "mira" });
+  const pending = dsTtsSpeak({ text: "已取消", voice: "tide" });
+  const last = dsTtsSpeak({ text: "后执行", voice: "echo" });
+  assert.equal(engine.cancel(cacheId(["voice-v2", "tide", "pcm", "已取消"])).cancelled, 1);
+  const results = await Promise.all([first, pending, last]);
+  assert.deepEqual(results.map((result) => result.ok ? result.voice : result.code), ["mira", "CANCELLED", "echo"]);
+  assert.equal(generation, 2);
+  assert.equal(engine.queueLength, 0);
+  assert.equal(engine.isBusy, false);
 });
 
 test("音色切换失败直接返回错误，不投递、合成或缓存错误声音", async () => {

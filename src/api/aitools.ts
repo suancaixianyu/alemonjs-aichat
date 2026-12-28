@@ -35,6 +35,8 @@ import {
   type GPTImageRequestMode,
 } from "./gptImage";
 import { getOpenAIProxyFetch } from "./openaiProxy";
+import { AIRequestError, formatAIError } from "./ai-request";
+import { requestAIText } from "./ai-text";
 import { useXianyuGameTool } from "./xianyu-game";
 import { convertToImageUrlContent } from "./image-url-tool";
 import { generateSpeech } from "./speech-tool";
@@ -2304,7 +2306,7 @@ const switchGitBranch = async (cwd: string, branch: string) => {
 
 const readStructuredTextFile = (target: string) => {
   const raw = fs.readFileSync(target, "utf-8");
-  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const eol: "\r\n" | "\n" = raw.includes("\r\n") ? "\r\n" : "\n";
   const hasTrailingNewline = raw.endsWith("\r\n") || raw.endsWith("\n");
   const withoutTrailingNewline = hasTrailingNewline
     ? raw.replace(/(?:\r\n|\n)$/, "")
@@ -3022,8 +3024,9 @@ const reviewCommandWithAI = async ({
       risk: parsed.risk ?? (policy === "project" ? "medium" : "high"),
       reason: parsed.reason || "AI 未提供明确原因",
     };
-  } catch {
-    return { status: "failed" as const, reason: "AI 审核服务请求失败，命令未执行" };
+  } catch (error) {
+    const detail = error instanceof AIRequestError ? formatAIError(error) : "";
+    return { status: "failed" as const, reason: "AI 审核服务请求失败，命令未执行。" + detail };
   }
 };
 
@@ -3689,7 +3692,7 @@ export const availableTools = {
       progressReporter,
     }),
 
-  getAlemonjsConfig: async ({ key, value }) => {
+  getAlemonjsConfig: async ({ key }) => {
     if (key == "ailist") {
       // 获取当前配置
       const aiList = await redisClient.getAIList();
@@ -4088,37 +4091,17 @@ export const availableTools = {
       "请详细描述这张图片的内容，包括主体、文字（如有 OCR）、场景、风格和关键细节。用中文回答。";
 
     try {
-      const openai = new OpenAi({
-        baseURL: ocrConfig.host,
-        apiKey: ocrConfig.key,
-        timeout: 120000,
-        fetch: getOpenAIProxyFetch(
-          value.httpProxy,
-          await redisClient.isToolProxyEnabled(ocrConfig),
-        ),
-      });
-
-      const completion = await openai.chat.completions.create({
-        model: ocrConfig.model,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "image_url",
-                image_url: { url },
-              },
-              {
-                type: "text",
-                text: ask,
-              },
-            ],
-          },
+      const description = (await requestAIText(ocrConfig, [{
+        role: "user",
+        content: [
+          { type: "image_url", image_url: { url } },
+          { type: "text", text: ask },
         ],
-      });
-
-      const description =
-        completion.choices?.[0]?.message?.content?.trim() || "";
+      }], {
+        httpProxy: value.httpProxy,
+        useProxy: await redisClient.isToolProxyEnabled(ocrConfig),
+        timeoutMs: 120_000,
+      })).trim();
 
       if (!description) {
         return {
@@ -4135,11 +4118,12 @@ export const availableTools = {
         ocrAI: ocrConfig.name,
         model: ocrConfig.model,
       };
-    } catch (error: any) {
-      console.error("[DescribeImage] failed", error);
+    } catch (error) {
+      const reason = formatAIError(error);
+      console.error("[DescribeImage] failed", reason);
       return {
         ok: false,
-        error: error?.message || String(error) || "识图调用失败",
+        error: reason,
         ocrAI: ocrConfig.name,
         model: ocrConfig.model,
       };
@@ -4356,6 +4340,8 @@ export const availableTools = {
         baseURL: aiConfig.host,
         apiKey: aiConfig.key,
         timeout: 120000,
+        // 绘图可能已经计费，只有明确不支持当前协议时才允许切换一次端点。
+        maxRetries: 0,
         fetch: getOpenAIProxyFetch(
           value.httpProxy,
           await redisClient.isToolProxyEnabled(aiConfig),
@@ -4446,11 +4432,9 @@ export const availableTools = {
       const savePath = saveBase64Image(base64Data);
 
       return [{ type: "image", url: savePath }];
-    } catch (error: any) {
-      console.error("Error calling GPT image API:", error);
-      let errormsg = formatGPTImageError(error, gptImageConfig.model);
-      if (errormsg.includes("sexual"))
-        errormsg = "什么⭐🦆🐜，不给你画了，哼！";
+    } catch (error) {
+      const errormsg = formatGPTImageError(error, gptImageConfig.model);
+      console.error("GPT 画图接口失败", errormsg);
       return "调用 GPT 画图接口失败: " + errormsg;
     }
   },

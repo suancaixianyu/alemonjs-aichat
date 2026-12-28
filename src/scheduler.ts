@@ -5,7 +5,7 @@ import type {
   RestartRecoveryTask,
   ScheduledAITask,
 } from "./config";
-import { CApiReply } from "./response/zreply/capi";
+import { CApiReply, enqueueCApiReply } from "./response/zreply/capi";
 import { formatRestartDuration } from "./api/restart-recovery";
 import {
   computeNextHeartbeatRunAt,
@@ -97,15 +97,22 @@ const createDirectOutput = (task: TriggerTask) => {
 
 const triggerTask = async (
   task: TriggerTask,
-  taskKey = "id" in task ? task.id : `heartbeat:${task.guid}`,
+  taskKey: string,
+  claim?: () => Promise<boolean>,
 ) => {
   if (runningTasks.has(taskKey)) return;
   runningTasks.add(taskKey);
   try {
-    await CApiReply(
-      createSyntheticEvent(task) as any,
-      createDirectOutput(task),
-    );
+    const event = createSyntheticEvent(task) as any;
+    const output = createDirectOutput(task);
+    if (claim) {
+      // 仍在执行其他对话时保留到下一轮轮询。最终是否领取由持锁后的原子操作决定。
+      if (await redisClient.getAIToolLoopState(task.guid, task.platform)) return;
+      await CApiReply(event, output, { claim });
+    } else {
+      // 重启续接已从待办取出，需要在队列中等待当前对话结束。
+      await enqueueCApiReply(event, output);
+    }
   } catch (error) {
     logger.error({
       message: "定时 AI 任务执行失败",
@@ -117,24 +124,24 @@ const triggerTask = async (
   }
 };
 
-const runScheduledAITasks = async () => {
+export const runScheduledAITasks = async () => {
   const now = Date.now();
   const tasks = await redisClient.getScheduledAITasks();
+  const pending: Promise<void>[] = [];
 
   for (const task of tasks) {
     if (task.runAt > now || runningTasks.has(task.id)) continue;
 
+    let nextRunAt: number | undefined;
     if (task.repeat === "daily") {
-      const nextRunAt = new Date(task.runAt);
+      const next = new Date(task.runAt);
       do {
-        nextRunAt.setDate(nextRunAt.getDate() + 1);
-      } while (nextRunAt.getTime() <= now);
-      await redisClient.updateScheduledAITask({ ...task, runAt: nextRunAt.getTime() });
-    } else {
-      await redisClient.deleteScheduledAITask(task.guid, task.id);
+        next.setDate(next.getDate() + 1);
+      } while (next.getTime() <= now);
+      nextRunAt = next.getTime();
     }
 
-    void triggerTask(task);
+    pending.push(triggerTask(task, task.id, () => redisClient.claimScheduledAITask(task, nextRunAt)));
   }
 
   const heartbeats = await redisClient.getAllHeartbeatTasks();
@@ -157,8 +164,7 @@ const runScheduledAITasks = async () => {
         minMs: heartbeat.minMs,
       });
     }
-    await redisClient.setHeartbeatTask({ ...heartbeat, nextRunAt });
-    void triggerTask(
+    pending.push(triggerTask(
       {
         ...heartbeat,
         heartbeat: true,
@@ -166,15 +172,17 @@ const runScheduledAITasks = async () => {
         heartbeatAiName: heartbeat.aiName || undefined,
       },
       taskKey,
-    );
+      () => redisClient.claimHeartbeatTask(heartbeat, nextRunAt),
+    ));
   }
+  await Promise.all(pending);
 };
 
 /** 当前 PM2 线程重启后发送回执，并按需续接被 AI 中断的任务。 */
 const resumeRestartRecoveryTasks = async () => {
   const tasks = await redisClient.consumeRestartRecoveryTasks();
   for (const task of tasks) {
-    await redisClient.clearAITransientState(task.guid);
+    await redisClient.getAIToolLoopState(task.guid, task.platform);
     const output = createDirectOutput(task);
     const elapsed = formatRestartDuration(Date.now() - task.createdAt);
     await output.sendText(

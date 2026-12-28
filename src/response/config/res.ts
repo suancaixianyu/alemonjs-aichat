@@ -7,10 +7,10 @@ import AiConfig from "@src/image/conponent/AiConfig";
 import { Text, Image } from "alemonjs";
 import { useMessage } from "@src/utils/command-message";
 import { renderComponentIsHtmlToBuffer } from "jsxp";
-import OpenAi from "openai";
-import { getOpenAIProxyFetch } from "../../api/openaiProxy";
+import { requestAIText } from "@src/api/ai-text";
+import { formatAIError } from "@src/api/ai-request";
 import { getAiChatConfigValue } from "@src/config/app";
-import { requestGeminiCompletion } from "@src/api/gemini";
+
 export const selects = onSelects(["message.create", "private.message.create"]);
 
 const parseArchiveSummary = (content: string) => {
@@ -37,37 +37,13 @@ const archiveCurrentConversation = async (
     try {
       const summaryPrompt =
         "请总结一下我们之前的聊天内容。请严格按以下格式输出：\n摘要:<一句到两句的简短总结>\n详细信息:<尽可能完整的要点整理，方便之后继续对话>";
-      const params = {
-        model: aiConfig.model,
-        messages: [
-          ...history,
-          {
-            role: "user",
-            content: summaryPrompt,
-          },
-        ],
-        stream: false,
-      };
-      const response =
-        aiConfig.provider === "gemini"
-          ? await requestGeminiCompletion({
-              config: aiConfig,
-              params,
-              signal: new AbortController().signal,
-              stream: false,
-              httpProxy: getAiChatConfigValue().httpProxy,
-              useProxy: redisClient.isAIProxyEnabled(aiConfig),
-            })
-          : await new OpenAi({
-              baseURL: aiConfig.host,
-              apiKey: aiConfig.key,
-              timeout: 300000,
-              fetch: getOpenAIProxyFetch(
-                getAiChatConfigValue().httpProxy,
-                redisClient.isAIProxyEnabled(aiConfig),
-              ),
-            }).chat.completions.create(params);
-      const content = response.choices[0].message.content || "";
+      const content = await requestAIText(aiConfig, [
+        ...history,
+        { role: "user", content: summaryPrompt },
+      ], {
+        httpProxy: getAiChatConfigValue().httpProxy,
+        useProxy: redisClient.isAIProxyEnabled(aiConfig),
+      });
       const { summary, detail } = parseArchiveSummary(content);
       return await redisClient.archiveAIChatHistory(guid, {
         reason,
@@ -75,7 +51,7 @@ const archiveCurrentConversation = async (
         detail,
       });
     } catch (error) {
-      console.error("对话归档总结失败，改用本地摘要：", error);
+      console.error("对话归档总结失败，改用本地摘要：", formatAIError(error));
     }
   }
 

@@ -108,11 +108,13 @@ export const createSubAgentTurnEvent = (origin: SubAgentOrigin, systemMessage: {
 
 export type DirectTarget = { isPrivate: boolean; userID: string; spaceId?: string; replyId?: string };
 
+type ActiveTurn = { userID: string; turnId?: string; acceptingGuidance?: boolean };
+
 export type SubAgentDeliveryDeps = {
   /** 主 AI 回合（CApiReply），返回 busy 表示抢锁失败 */
   startTurn: (event: any, output: any) => Promise<{ busy?: boolean } | void | undefined>;
-  getActiveTurn: (guid: string, platform?: string) => Promise<unknown>;
-  addGuidance: (guid: string, data: any, platform?: string) => Promise<unknown>;
+  getActiveTurn: (guid: string, platform?: string) => Promise<ActiveTurn | null>;
+  addGuidance: (guid: string, data: any, platform: string | undefined, turnId: string, userID: string) => Promise<number>;
   addHistory: (guid: string, message: any) => Promise<unknown>;
   sendDirect: (target: DirectTarget, payload: any[]) => Promise<unknown>;
   text: (value: string) => any;
@@ -161,6 +163,12 @@ export const createSubAgentDelivery = (deps: SubAgentDeliveryDeps) => {
   const pending = new Map<string, { records: DeliverableRecord[]; timer: ReturnType<typeof setTimeout>; done: Promise<void>; resolve: () => void }>();
   const chains = new Map<string, Promise<void>>();
 
+  // 只允许把结果追加给发起人仍在接收补充消息的那一轮。
+  const tryAppend = async (origin: SubAgentOrigin, active: ActiveTurn | null, data: any) => {
+    if (!active?.turnId || !active.acceptingGuidance || active.userID !== origin.userID) return false;
+    return (await deps.addGuidance(origin.guid, data, origin.platform, active.turnId, origin.userID)) > 0;
+  };
+
   const flush = async (key: string) => {
     const batch = pending.get(key);
     if (!batch) return;
@@ -168,12 +176,6 @@ export const createSubAgentDelivery = (deps: SubAgentDeliveryDeps) => {
     const records = batch.records;
     const origin = records[0];
     const systemMessage = buildSubAgentReportMessage(records, deps.sanitize);
-    const toGuidance = (alreadyDelivered = false) =>
-      deps.addGuidance(
-        origin.guid,
-        { guidance: true, capiMessage: alreadyDelivered ? { ...systemMessage, content: `${systemMessage.content}\n这份结果已直接送达用户，本轮只在有新信息时补充，不要重复发送相同结果。` } : systemMessage, createdAt: Date.now(), previewText: "后台任务结果" },
-        origin.platform,
-      );
     const output = createOriginOutput(origin, deps);
     let sent = false;
     const send = async (payload: any) => {
@@ -182,32 +184,46 @@ export const createSubAgentDelivery = (deps: SubAgentDeliveryDeps) => {
       if (text && !/^(?:\[\]|NO_ACTION)$/i.test(text) &&
           !/(?:已派|已交给|已转交|已安排|已提交).{0,12}(?:后台|子agent|子任务)/i.test(text)) sent = true;
     };
-    const fallback = async () => {
+    const fallback = async (summaryError?: string) => {
       if (sent) return;
       const body = records.map((record) => (deps.sanitize ?? ((text: string) => text))(
         stripInternalPhrases(record.result || "任务已完成"), record.isMaster,
       )).join("\n\n");
       const content = truncateReport(body);
-      await send([deps.text(content)]);
+      const text = summaryError
+        ? `后台任务已完成，自动总结失败。${summaryError}\n\n${content}`
+        : content;
+      await send([deps.text(text)]);
       sent = true;
       await deps.addHistory(origin.guid, { role: "assistant", content });
     };
+    const deliverWhileBusy = async (active: ActiveTurn | null) => {
+      if (origin.isPrivate) await fallback();
+      const added = await tryAppend(origin, active, {
+        guidance: true,
+        capiMessage: sent ? {
+          ...systemMessage,
+          content: `${systemMessage.content}\n这份结果已直接送达用户，本轮只在有新信息时补充，不要重复发送相同结果。`,
+        } : systemMessage,
+        createdAt: Date.now(),
+        previewText: "后台任务结果",
+      });
+      if (!added) await fallback();
+    };
     try {
-      if (await deps.getActiveTurn(origin.guid, origin.platform)) {
-        if (origin.isPrivate) await fallback();
-        await toGuidance(origin.isPrivate);
+      const active = await deps.getActiveTurn(origin.guid, origin.platform);
+      if (active) {
+        await deliverWhileBusy(active);
         return;
       }
       const result = await deps.startTurn(
         createSubAgentTurnEvent(origin, systemMessage),
-        { ...output, send, sendText: (text: string) => send([deps.text(text)]) },
+        // 错误提示本身不算任务结果，汇总失败时把已完成的结果一起送达。
+        { ...output, send, sendText: (text: string) => send([deps.text(text)]), sendAIError: fallback },
       );
-      // 空闲判断后、抢锁前有用户消息开了新回合：并入该回合，不另起一轮
-      if (result && (result as any).busy) {
-        if (origin.isPrivate) await fallback();
-        await toGuidance(origin.isPrivate);
-      }
-      else await fallback();
+      if (result && result.busy) {
+        await deliverWhileBusy(await deps.getActiveTurn(origin.guid, origin.platform));
+      } else await fallback();
     } catch {
       console.error("子agent结果回传主对话失败，尝试直接送达结果");
       await fallback().catch(() => console.error("子agent完成结果送达失败"));
@@ -233,15 +249,11 @@ export const createSubAgentDelivery = (deps: SubAgentDeliveryDeps) => {
     // 失败/取消只记一条系统记录，不触发主 AI 回复
     const note = buildSubAgentReportMessage([record], deps.sanitize);
     try {
-      if (await deps.getActiveTurn(record.guid, record.platform)) {
-        await deps.addGuidance(
-          record.guid,
-          { guidance: true, capiMessage: note, createdAt: Date.now(), previewText: buildFailureNoticeText(record) },
-          record.platform,
-        );
-      } else {
-        await deps.addHistory(record.guid, note);
-      }
+      const active = await deps.getActiveTurn(record.guid, record.platform);
+      const added = await tryAppend(record, active, {
+        guidance: true, capiMessage: note, createdAt: Date.now(), previewText: buildFailureNoticeText(record),
+      });
+      if (!added) await deps.addHistory(record.guid, note);
     } catch (error) {
       console.error("子agent失败记录写回失败：", error);
     }

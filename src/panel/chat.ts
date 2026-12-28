@@ -1,5 +1,6 @@
+import { formatAIError } from "../api/ai-request";
 import redisClient from "@src/config";
-import { CApiReply } from "@src/response/zreply/capi";
+import { enqueueCApiReply } from "@src/response/zreply/capi";
 import { isSpeechToolResult } from "@src/api/speech";
 
 export const PANEL_BOT_ID = "aichatbot";
@@ -121,11 +122,11 @@ export const appendPanelChatMessages = async (
 ) => {
   if (!messages.length) return;
 
-  const current = await getPanelChatMessages(guid, userId);
-  const next = [...current, ...messages].slice(-PANEL_CHAT_HISTORY_LIMIT);
   await withTimeout(
-    redisClient.redis.set(getPanelChatKey(guid, userId), JSON.stringify(next)),
-    "0",
+    redisClient.updateMessageList<PanelChatMessage>(getPanelChatKey(guid, userId), (history) =>
+      [...history, ...messages].slice(-PANEL_CHAT_HISTORY_LIMIT),
+    ),
+    [],
   );
 };
 
@@ -492,12 +493,12 @@ export const sendPanelChatMessage = async (
   const output = createPanelOutput(collected);
 
   try {
-    await CApiReply(event, output);
+    await enqueueCApiReply(event, output);
   } catch (error) {
     pushPanelMessage(collected, {
       from: "system",
       name: "系统",
-      text: `AI回复出错了\n${error instanceof Error ? error.message : String(error)}`,
+      text: formatAIError(error),
     });
   }
 
@@ -605,11 +606,9 @@ export const sendPanelChatMessageStream = async (
   });
 
   try {
-    await CApiReply(event, output);
+    await enqueueCApiReply(event, output);
   } catch (error) {
-    await pushSystemMessage(
-      `AI回复出错了\n${error instanceof Error ? error.message : String(error)}`,
-    );
+    await pushSystemMessage(formatAIError(error));
   }
 
   if (!collected.length && streamedText.trim()) {

@@ -2,36 +2,46 @@ import { handleAddAIMessage } from "@src/response/add-ai/res";
 import { handleSwitchAIMessage } from "@src/response/switch-ai/res";
 import { handleSpeechMessage, isSpeechConfigCommand, getSpeechSessionKey } from "@src/response/speech/res";
 import redisClient from "@src/config";
+import { commandChildren } from "@src/routes/commands";
+import { runInOrder } from "@src/api/ai-queue";
+import { claimIncomingMessage, messageReceivedAt } from "@src/api/incoming-message";
 
 const selects = onSelects(["message.create", "private.message.create"]);
 
 /**
  * 添加/切换 AI 都是连续会话，必须先于普通 AI 对话消费对应消息。
  */
-export default onMiddleware(selects, async (event, next) => {
-  event["msg"] = event.MessageText;
-  event["guid"] = event.ChannelId ?? event.UserId;
-
+const handleConfig = async (event: any) => {
+  const text = event.msg;
+  if (!(await claimIncomingMessage(event))) return true;
+  event.__aiMessageClaimed = true;
   const configSessionSuffix = `${event.Platform || "unknown"}:${event.guid}:${event.UserId || "unknown"}`;
   if (isSpeechConfigCommand(event.msg)) {
     await redisClient.redis.del(`ai:add:session:${configSessionSuffix}`, `ai:switch:session:${configSessionSuffix}`);
   } else if (/^(#|\/)(?:添加ai|切换(?:ai|配置))(?:\s|$)/i.test(event.msg)) {
     await redisClient.redis.del(getSpeechSessionKey(event));
   }
-  if (await handleSpeechMessage(event)) {
-    event["Xianyu"] = false;
-    return;
+  if (await handleSpeechMessage(event)) return true;
+
+  const isSwitchCommand = /^[/#]切换(?:ai|配置)(?:\s|$)/i.test(text);
+  // 只放行已注册的其他指令，防止把指令当作 API Key 或配置序号。
+  // 正常输入继续交给原会话，查看帮助等操作不清空其进度。
+  if (!isSwitchCommand && /^[/#]/.test(text) &&
+      commandChildren.some(({ regular }) => regular.test(text))) {
+    return false;
   }
-
-  const isAILockCommand =
-    /^(#|\/)(?:锁定ai列表|(?:锁定|解锁)ai)(?:\s|$)/i.test(event.msg);
-  if (isAILockCommand) return next();
-
-  const isSwitchCommand = /^(#|\/)切换(?:ai|配置)(?:\s|$)/i.test(event.msg);
-  const handled = isSwitchCommand
+  return isSwitchCommand
     ? await handleSwitchAIMessage(event)
     : (await handleAddAIMessage(event)) || (await handleSwitchAIMessage(event));
+};
 
+export default onMiddleware(selects, async (event, next) => {
+  event["__aiReceivedAt"] = messageReceivedAt();
+  event["msg"] = String(event.MessageText ?? "").trim();
+  event["guid"] = event.ChannelId ?? event.UserId;
+  // 同一人连续输入选项时，必须先完成上一步状态写入。不要等待聊天回复。
+  const key = JSON.stringify([event.Platform, event.guid, event.UserId]);
+  const handled = await runInOrder(key, () => handleConfig(event));
   if (handled) {
     event["Xianyu"] = false;
     return;

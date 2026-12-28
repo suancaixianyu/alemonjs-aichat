@@ -313,15 +313,15 @@ export default defineConfig({
     },
     "/panel": {
       element: PanelPreview,
-      propsCall: (ctx: any) => loadPanelProps("config", ctx),
+      propsCall: (ctx?: any) => loadPanelProps("config", ctx),
     },
     "/panel/config": {
       element: PanelPreview,
-      propsCall: (ctx: any) => loadPanelProps("config", ctx),
+      propsCall: (ctx?: any) => loadPanelProps("config", ctx),
     },
     "/panel/chat": {
       element: PanelPreview,
-      propsCall: (ctx: any) => loadPanelProps("chat", ctx),
+      propsCall: (ctx?: any) => loadPanelProps("chat", ctx),
     },
     "/ai-config": {
       component: (
@@ -332,6 +332,7 @@ export default defineConfig({
           affection={true}
           deep={false}
           model="gpt-4"
+          capiContextLimit="512k"
           prompt="你是一个友好的AI助手"
           atTrigger={false}
           currentAI="OpenAI"

@@ -1,3 +1,4 @@
+import { affectionCommands } from "@src/utils/command-patterns";
 import redisClient from "@src/config";
 import { Text } from "alemonjs";
 import { useMessage } from "@src/utils/command-message";
@@ -8,7 +9,7 @@ export default onResponse(selects, async (e, next) => {
   const [message] = useMessage(e);
 
   // 查看好感度
-  if (/(\/|#)(查看)?好感度?$/i.test(e.msg)) {
+  if (affectionCommands.view.test(e.msg)) {
     const affections = await redisClient.getAffectionLevel(
       e.guid,
       e.UserName as string,
@@ -20,7 +21,7 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 重置好感度
-  if (/(\/|#)(重置|清空)(全部|所有)?好感度?$/i.test(e.msg)) {
+  if (affectionCommands.reset.test(e.msg)) {
     if (
       (e.msg.includes("全部") && e.IsMaster) ||
       (e.msg.includes("所有") && e.IsMaster)
@@ -31,6 +32,7 @@ export default onResponse(selects, async (e, next) => {
       await redisClient.resetAffectionLevel(e.guid, e.UserName as string);
       message.send(format(Text(`已重置用户\`${e.UserName}\`的好感度。`)));
     }
+    return;
   }
 
   next();

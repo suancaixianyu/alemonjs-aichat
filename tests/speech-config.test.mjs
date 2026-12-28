@@ -169,6 +169,7 @@ test("认证与额度错误转换为提示，不返回 SDK 原始密钥信息", 
 });
 
 test("中间件让语音配置与原有 AI 配置流程互斥，普通消息继续执行", async () => {
+  mock.module(new URL("../lib/routes/commands.js", import.meta.url).href, { namedExports: { commandChildren: [] } });
   mock.module(new URL("../lib/response/add-ai/res.js", import.meta.url).href, { namedExports: { handleAddAIMessage: async () => false } });
   mock.module(new URL("../lib/response/switch-ai/res.js", import.meta.url).href, { namedExports: { handleSwitchAIMessage: async () => false } });
   globalThis.onMiddleware = (_, handler) => handler;

@@ -84,8 +84,8 @@ function normalizeTransport(raw?: string): TransportMode {
   return raw === "http" ? "http" : "websocket";
 }
 
-function resolveValue(key: keyof RuntimeConfig): string | undefined {
-  return readConfigValue(key) ?? readDeclaredDefault(key);
+function resolveValue(key: keyof RuntimeConfig): string {
+  return readConfigValue(key) ?? readDeclaredDefault(key) ?? DECLARED_DEFAULTS[key];
 }
 
 /**

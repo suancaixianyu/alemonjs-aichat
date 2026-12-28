@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { enqueueAITurn } from "@src/api/ai-queue";
 import { prepareGPTImage } from "@src/api/gpt-image-delivery";
 import {
   Events,
@@ -37,6 +39,8 @@ import {
 import { executeAlemonCommand } from "@src/routes/commands";
 import { parseAIReply, removeThinkContent, sendAIReplyToOutput } from "./tools";
 import { shouldSuppressFollowupReply } from "./followup-reply";
+import { AIRequestError, formatAIError, parseToolArguments } from "@src/api/ai-request";
+import { extractTextValue, normalizeAssistantToolCalls, requestCapiCompletion } from "./capi-request";
 import { requestRapiCompletion } from "./rapi";
 import { requestGeminiCompletion } from "@src/api/gemini";
 import {
@@ -46,7 +50,7 @@ import {
   TEXT_TOOL_CALL_RETRY_PROMPT,
 } from "./text-tool-calls";
 import { getProviderBuiltinToolParams } from "./provider-tools";
-import { createScbbsProgress } from "./scbbs-progress";
+import { createScbbsProgress, normalizeProgressImage } from "./scbbs-progress";
 import { buildXianyuGameSession } from "@src/api/xianyu-game";
 import { getLockedAIMessage } from "@src/api/ai-lock";
 import { annotatePermissionBoundary } from "@src/api/user-permission";
@@ -129,10 +133,14 @@ const appendPendingGuidanceMessages = async (
   guid: string,
   platform: string | undefined,
   messages: any[],
+  turnId: string,
+  closeWhenEmpty = false,
 ) => {
   const queuedMessages = await redisClient.drainAIGuidanceMessages(
     guid,
     platform,
+    turnId,
+    closeWhenEmpty,
   );
   if (!queuedMessages.length) {
     return [];
@@ -148,22 +156,6 @@ const appendPendingGuidanceMessages = async (
   messages.push(...guidanceMessages);
   await redisClient.addAIChatHistoryBatch(guid, guidanceMessages);
   return guidanceMessages;
-};
-
-const extractTextValue = (value: any): string => {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => extractTextValue(item))
-      .filter((text) => text.trim() !== "")
-      .join("\n");
-  }
-  if (value && typeof value === "object") {
-    return extractTextValue(value.text ?? value.content ?? value.summary ?? "");
-  }
-  return "";
 };
 
 const getToolCallDisplayContent = (message: any): string => {
@@ -236,26 +228,6 @@ const takeTailMessagesWithinTokenBudget = (
   return redisClient.sanitizeChatMessages(kept);
 };
 
-const normalizeAssistantToolCalls = (toolCalls: any[] | undefined | null) => {
-  if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
-    return [];
-  }
-
-  return toolCalls
-    .filter((item) => item?.function?.name)
-    .map((item, index) => ({
-      id: String(item.id || "").trim() || `call_${Date.now()}_${index}`,
-      type: item.type || "function",
-      function: {
-        name: String(item.function.name),
-        arguments:
-          typeof item.function.arguments === "string"
-            ? item.function.arguments
-            : JSON.stringify(item.function.arguments ?? {}),
-      },
-    }));
-};
-
 const stripRapiMetadata = (messages: any[]) =>
   messages.map((message) => {
     if (
@@ -321,6 +293,7 @@ const prepareCapiMessagesForRequest = async (
   guid: string,
   systemMessage: any,
   currentMessages: any[],
+  currentInputCount: number,
 ) => {
   const limit = await redisClient.getCAPIContextLimit(guid);
   const threshold = Math.floor(limit * CAPI_CONTEXT_COMPRESSION_RATIO);
@@ -337,6 +310,7 @@ const prepareCapiMessagesForRequest = async (
 
   const archived = await redisClient.archiveAIChatHistory(guid, {
     reason: "auto_context_compress",
+    snapshot: history,
   });
   if (!archived) {
     return currentMessages;
@@ -351,22 +325,23 @@ const prepareCapiMessagesForRequest = async (
     minRetainBudget,
   );
   const keptHistory = takeTailMessagesWithinTokenBudget(history, retainBudget);
-  const compressedSeed = [buildAutoSummaryMessage(archived), ...keptHistory];
-  await redisClient.setAIChatHistory(guid, compressedSeed);
-  // set 后重新读取，确保与 sanitize 后的 redis 历史一致，避免本地未清洗副本
-  const compressedHistory = await redisClient.getAIChatHistory(guid);
+  const summary = buildAutoSummaryMessage(archived);
+  const stored = await redisClient.storeCompressedHistory(guid, history, [summary, ...keptHistory]);
 
-  const pendingMessages = currentMessages.slice(
-    Math.max(1 + history.length, 1),
+  // Redis 可能已多出后台任务的记录，不能用其长度切割本轮消息。当前输入独立保留。
+  const inputStart = Math.max(1, currentMessages.length - currentInputCount);
+  const localHistory = takeTailMessagesWithinTokenBudget(
+    currentMessages.slice(1, inputStart), retainBudget,
   );
   const rebuiltMessages = redisClient.sanitizeChatMessages([
     systemMessage,
-    ...compressedHistory,
-    ...pendingMessages,
+    summary,
+    ...localHistory,
+    ...currentMessages.slice(inputStart),
   ]);
 
   log(
-    `CAPI上下文接近上限，已自动压缩：${estimatedTokens}/${limit} tokens，归档ID:${archived.id}`,
+    `CAPI上下文接近上限，${stored ? "已自动压缩" : "历史已变化，仅压缩本轮请求"}：${estimatedTokens}/${limit} tokens，归档ID:${archived.id}`,
   );
 
   return rebuiltMessages;
@@ -427,71 +402,54 @@ const recordCapiContextStats = async (
   });
 };
 
+type ChatEvent = Events["message.create"] | Events["private.message.create"];
+type TurnOptions = {
+  triggerChecked?: boolean;
+  preparedMessage?: any;
+  signal?: AbortSignal;
+  claim?: () => Promise<boolean>;
+};
+
+/** 普通聊天和面板排队等待，其他有专用忙碌处理的入口可以直接尝试 CApiReply。 */
+export const enqueueCApiReply = (
+  e: ChatEvent,
+  outputMessage: any,
+  options: TurnOptions = {},
+  onWait: (position: number) => Promise<void> = async () => {},
+) => enqueueAITurn(
+  { guid: e.guid, Platform: e.Platform, UserId: e.UserId },
+  async (signal, starting) => {
+    if (await redisClient.getAIToolLoopState(e.guid, e.Platform)) return false;
+    starting();
+    const result = await CApiReply(e, outputMessage, { ...options, signal });
+    if (result?.busy) return false;
+    if (result) e["Xianyu"] = result.next;
+    return true;
+  },
+  onWait,
+);
+
 export const CApiReply = async (
-  e: Events["message.create"] | Events["private.message.create"],
+  e: ChatEvent,
   outputMessage?: any,
+  options: TurnOptions = {},
 ) => {
-  console.log("e.UserId", e.UserId, e.bot);
+  if (options.signal?.aborted) return { next: false, stopped: true };
 
   // 只 @ 机器人没有内容：静默跳过，交给后续中间件
   if (isEmptyAtBotMessage(e)) {
     return { next: true };
   }
 
-  if (e.IsMaster !== true && (e as any).__allowLockedAI !== true) {
-    const currentAI = await redisClient.getCurrentAI(e.guid);
-    if (currentAI && (!await redisClient.canUseLockedAI(e.guid, e.name !== "private.message.create", currentAI))) {
-      const [message] = outputMessage ? [outputMessage] : useMessage(e);
-      await message.send(format(Text(getLockedAIMessage(currentAI))));
-      return { next: false };
-    }
-  }
-
-  const cfg = await getChatConfig(e);
-  const internalAllowedToolNames = Array.isArray((e as any).__allowedToolNames)
-    ? new Set<string>(
-        (e as any).__allowedToolNames
-          .map((name: unknown) => String(name ?? "").trim())
-          .filter(Boolean),
-      )
-    : null;
-  const turnTools = await createTurnToolState({
-    guid: e.guid,
-    store: redisClient,
-    mode: cfg.toolConfig.toolSearchMode,
-    toolSwitch: cfg.toolConfig.toolSwitch,
-    availableTools: cfg.toolConfig.cApiToolList,
-    allTools: cfg.toolConfig.allToolList,
-    disabledToolNames: cfg.toolConfig.disabledToolNames,
-    allowedToolNames: internalAllowedToolNames,
-  });
-  const getTurnTools = turnTools.getTurnTools;
-  if (await shouldSkipAIReply(e, cfg)) {
-    return {
-      next: true,
-    };
-  }
-
-  // 创建消息
   const [message] = outputMessage ? [outputMessage] : useMessage(e);
-  // 内部系统消息（如后台子agent结果）以 system 角色注入，不伪装成用户发言
-  const internalSystemMessage = (e as any).__internalSystemMessage;
-  const usermessage: any =
-    internalSystemMessage?.role === "system"
-      ? { role: "system", content: String(internalSystemMessage.content || "") }
-      : await buildUserMessage(e, cfg);
-  const currentImageUrls = Array.isArray((usermessage as any).validImageUrls)
-    ? (usermessage as any).validImageUrls
-    : [];
-  const describedCurrentImageUrls = new Set<string>();
-  const generatedCurrentImageUrls = new Set<string>();
-  if (!isOwnerPrivateEvent(e)) console.log("发送给AI的当前消息:\n", JSON.stringify(usermessage, null, 2));
-
+  const turnId = randomUUID();
   const turnUserID = String(e.UserId || "");
   const acquiredTurnLock = await redisClient.acquireAIToolLoop(
     e.guid,
     turnUserID,
     e.Platform,
+    turnId,
+    options.triggerChecked === true,
   );
   if (!acquiredTurnLock) {
     return {
@@ -504,6 +462,56 @@ export const CApiReply = async (
   let progressStatus: "completed" | "failed" | "interrupted" = "completed";
 
   try {
+    if (options.signal?.aborted) return { next: false, stopped: true };
+    if (options.claim && !(await options.claim())) return { next: false };
+    if (e.IsMaster !== true && (e as any).__allowLockedAI !== true) {
+      const currentAI = await redisClient.getCurrentAI(e.guid);
+      if (currentAI && !(await redisClient.canUseLockedAI(e.guid, e.name !== "private.message.create", currentAI))) {
+        await sendOutputText(message, getLockedAIMessage(currentAI));
+        return { next: false };
+      }
+    }
+    // 持锁后再加载历史与处理附件。排队期间不会提前读取旧历史或重复上传。
+    const cfg = await getChatConfig(e);
+    const internalAllowedToolNames = Array.isArray((e as any).__allowedToolNames)
+      ? new Set<string>(
+          (e as any).__allowedToolNames
+            .map((name: unknown) => String(name ?? "").trim())
+            .filter(Boolean),
+        )
+      : null;
+    const turnTools = await createTurnToolState({
+      guid: e.guid,
+      store: redisClient,
+      mode: cfg.toolConfig.toolSearchMode,
+      toolSwitch: cfg.toolConfig.toolSwitch,
+      availableTools: cfg.toolConfig.cApiToolList,
+      allTools: cfg.toolConfig.allToolList,
+      disabledToolNames: cfg.toolConfig.disabledToolNames,
+      allowedToolNames: internalAllowedToolNames,
+    });
+    const getTurnTools = turnTools.getTurnTools;
+    throwIfAITurnAborted(aiTurn.signal);
+    if (await shouldSkipAIReply(e, cfg, options.triggerChecked)) {
+      return {
+        next: true,
+      };
+    }
+
+    // 内部系统消息（如后台子agent结果）以 system 角色注入，不伪装成用户发言
+    const internalSystemMessage = (e as any).__internalSystemMessage;
+    const usermessage: any =
+      internalSystemMessage?.role === "system"
+        ? { role: "system", content: String(internalSystemMessage.content || "") }
+        : options.preparedMessage ?? await awaitWithAITurnAbort(buildUserMessage(e, cfg), aiTurn.signal);
+    const currentImageUrls = Array.isArray((usermessage as any).validImageUrls)
+      ? (usermessage as any).validImageUrls
+      : [];
+    const describedCurrentImageUrls = new Set<string>();
+    const generatedCurrentImageUrls = new Set<string>();
+    if (!isOwnerPrivateEvent(e)) console.log("发送给AI的当前消息:\n", JSON.stringify(usermessage, null, 2));
+    throwIfAITurnAborted(aiTurn.signal);
+
     let openaiClient: OpenAi | null = null;
     const getOpenAIClient = () => {
       if (openaiClient) return openaiClient;
@@ -542,162 +550,37 @@ export const CApiReply = async (
       return completion;
     };
 
-    const requestChatCompletionRaw = async (
-      params: any,
-      requestMessages: any[],
-    ) => {
-      throwIfAITurnAborted(aiTurn.signal);
-      if (cfg.config.provider === "gemini") {
-        const geminiStreamFilter = shouldStreamToOutput
-          ? createToolMarkupStreamFilter((text) =>
-              outputMessage.streamTextDelta(text),
-            )
-          : null;
-        const completion = await requestGeminiCompletion({
-          config: cfg.config,
-          params,
-          signal: aiTurn.signal,
-          stream: shouldStreamToOutput,
-          onTextDelta: geminiStreamFilter
-            ? (text) => geminiStreamFilter.push(text)
-            : undefined,
-          httpProxy: getAiChatConfigValue().httpProxy,
-          useProxy: redisClient.isAIProxyEnabled(cfg.config),
-        });
-        await geminiStreamFilter?.flush();
-        throwIfAITurnAborted(aiTurn.signal);
-        await recordCapiContextStats(
-          e.guid,
-          cfg.config.model,
-          requestMessages,
-          completion,
-          "gemini",
-        );
-        return completion as any;
-      }
-      if (cfg.config.apiMode === "rapi") {
-        const rapiStreamFilter = shouldStreamToOutput
-          ? createToolMarkupStreamFilter((text) =>
-              outputMessage.streamTextDelta(text),
-            )
-          : null;
-        const completion = await requestRapiCompletion({
-          client: getOpenAIClient(),
-          params,
-          signal: aiTurn.signal,
-          onTextDelta: rapiStreamFilter
-            ? (text) => rapiStreamFilter.push(text)
-            : undefined,
-        });
-        await rapiStreamFilter?.flush();
-        throwIfAITurnAborted(aiTurn.signal);
-        await recordCapiContextStats(
-          e.guid,
-          cfg.config.model,
-          requestMessages,
-          completion,
-          "rapi",
-        );
-        return completion as any;
-      }
-      if (!shouldStreamToOutput) {
-        const completion = await getOpenAIClient().chat.completions.create(
-          { ...params, messages: stripRapiMetadata(params.messages || []) },
-          {
-            signal: aiTurn.signal,
-          },
-        );
-        throwIfAITurnAborted(aiTurn.signal);
-        await recordCapiContextStats(
-          e.guid,
-          cfg.config.model,
-          requestMessages,
-          completion,
-        );
-        return completion as any;
-      }
+    const requestChatCompletionRaw = async (params: any, requestMessages: any[]) => {
+      const { signal } = aiTurn;
+      throwIfAITurnAborted(signal);
+      const filter = shouldStreamToOutput
+        ? createToolMarkupStreamFilter((text) => outputMessage.streamTextDelta(text))
+        : null;
+      const onTextDelta = filter ? (text: string) => filter.push(text) : undefined;
+      const mode = cfg.config.provider === "gemini"
+        ? "gemini"
+        : cfg.config.apiMode === "rapi" ? "rapi" : "capi";
+      const completion = mode === "gemini"
+        ? await requestGeminiCompletion({
+            config: cfg.config, params, signal, stream: shouldStreamToOutput, onTextDelta,
+            httpProxy: getAiChatConfigValue().httpProxy,
+            useProxy: redisClient.isAIProxyEnabled(cfg.config),
+          })
+        : mode === "rapi"
+          ? await requestRapiCompletion({ client: getOpenAIClient(), params, signal, onTextDelta })
+          : await requestCapiCompletion({
+              client: getOpenAIClient(),
+              params: { ...params, messages: stripRapiMetadata(params.messages || []), stream: shouldStreamToOutput },
+              signal, onTextDelta,
+            });
 
-      const streamParams = {
-        ...params,
-        messages: stripRapiMetadata(params.messages || []),
-        stream: true,
-      };
-      const stream = (await getOpenAIClient().chat.completions.create(streamParams, {
-        signal: aiTurn.signal,
-      })) as any;
-      let content = "";
-      let reasoningContent = "";
-      const toolCalls: any[] = [];
-      const streamFilter = createToolMarkupStreamFilter((text) =>
-        outputMessage.streamTextDelta(text),
-      );
-
-      const ensureToolCall = (index: number) => {
-        if (!toolCalls[index]) {
-          toolCalls[index] = {
-            id: "",
-            type: "function",
-            function: {
-              name: "",
-              arguments: "",
-            },
-          };
-        }
-        return toolCalls[index];
-      };
-
-      for await (const chunk of stream) {
-        throwIfAITurnAborted(aiTurn.signal);
-        const delta = chunk?.choices?.[0]?.delta || {};
-        const text = extractTextValue(delta.content ?? "");
-        if (text) {
-          content += text;
-          await streamFilter.push(text);
-        }
-
-        const reasoningDelta = extractTextValue(
-          delta.reasoning_content ?? delta.reasoningContent ?? "",
-        );
-        if (reasoningDelta) {
-          reasoningContent += reasoningDelta;
-        }
-
-        if (Array.isArray(delta.tool_calls)) {
-          for (const item of delta.tool_calls) {
-            const indexValue = Number(item.index);
-            const index = Number.isFinite(indexValue) ? indexValue : 0;
-            const toolCall = ensureToolCall(index);
-            if (item.id) toolCall.id = item.id;
-            if (item.type) toolCall.type = item.type;
-            if (item.function?.name) {
-              toolCall.function.name += item.function.name;
-            }
-            if (item.function?.arguments) {
-              toolCall.function.arguments += item.function.arguments;
-            }
-          }
-        }
-      }
-
-      await streamFilter.flush();
-      const normalizedToolCalls = normalizeAssistantToolCalls(toolCalls);
-
-      return {
-        choices: [
-          {
-            message: {
-              role: "assistant",
-              content,
-              ...(reasoningContent
-                ? { reasoning_content: reasoningContent }
-                : {}),
-              tool_calls: normalizedToolCalls.length
-                ? normalizedToolCalls
-                : undefined,
-            },
-          },
-        ],
-      };
+      throwIfAITurnAborted(signal);
+      await filter?.flush();
+      if (!completion?.choices?.[0]?.message) throw new AIRequestError("invalid");
+      // 统计失败不能触发模型重发或吞掉已经生成的回复。
+      await recordCapiContextStats(e.guid, cfg.config.model, requestMessages, completion, mode)
+        .catch(() => console.warn("记录 AI 上下文用量失败"));
+      return completion;
     };
 
     const systemMessage = {
@@ -714,6 +597,7 @@ export const CApiReply = async (
       e.guid,
       systemMessage,
       messages,
+      1,
     );
     messages = redisClient.sanitizeChatMessages(messages);
 
@@ -729,22 +613,12 @@ export const CApiReply = async (
     const deepThoughtReasoning = getDeepThoughtReasoning(cfg);
     Object.assign(createParams, deepThoughtReasoning);
     applyProviderBuiltinTools(createParams, cfg);
-    if (!shouldStreamToOutput) {
-      createParams["stream"] = false;
-    }
 
-    // log("请求AI，参数：", createParams);
-    const stream = await requestChatCompletion(createParams, messages);
-
-    let fullContent = "";
-    let toolCalls: any[] = [];
-
-    const completion: any = stream;
-    const aiReplyMessage = completion?.choices?.[0]?.message;
-
-    fullContent = getToolCallDisplayContent(aiReplyMessage);
-
-    toolCalls = normalizeAssistantToolCalls(aiReplyMessage?.tool_calls);
+    const completion = await requestChatCompletion(createParams, messages);
+    throwIfAITurnAborted(aiTurn.signal);
+    const aiReplyMessage = completion.choices[0].message;
+    const fullContent = getToolCallDisplayContent(aiReplyMessage);
+    const toolCalls = normalizeAssistantToolCalls(aiReplyMessage.tool_calls);
 
     let res: any = {
       choices: [
@@ -757,22 +631,17 @@ export const CApiReply = async (
       ],
     };
 
-    if (!res.choices || res.choices.length === 0) {
-      log("AI未返回内容");
-      return;
-    }
-
     let userMessagePersisted = !isOwnerPrivateEvent(e);
     if (userMessagePersisted) await redisClient.addAIChatHistory(e.guid, usermessage);
 
     // 检查是否有工具调用需要处理
     const toolRounds = turnTools.rounds;
     let textToolMarkupRetried = false;
-    try {
+    const runToolLoop = async () => {
       while (true) {
         throwIfAITurnAborted(aiTurn.signal);
         if (!res.choices[0].message?.tool_calls?.length) {
-          if (lastResponseHadUnusableToolMarkup && !textToolMarkupRetried) {
+          if (lastResponseHadUnusableToolMarkup && !textToolMarkupRetried && !toolRounds.reached) {
             // 模型把工具调用写成了无法解析的文本标记：不发给用户，提示它用标准调用重试一次
             textToolMarkupRetried = true;
             lastResponseHadUnusableToolMarkup = false;
@@ -796,17 +665,15 @@ export const CApiReply = async (
               toolRounds.prepareParams(retryParams),
               messages,
             );
-            if (!res.choices || res.choices.length === 0) {
-              log("AI未返回内容");
-              return;
-            }
-            if (toolRounds.finishResponse(res)) break;
+            toolRounds.finishResponse(res);
             continue;
           }
           const pendingGuidanceMessages = await appendPendingGuidanceMessages(
             e.guid,
             e.Platform,
             messages,
+            turnId,
+            true,
           );
           if (pendingGuidanceMessages.length === 0) {
             break;
@@ -815,6 +682,7 @@ export const CApiReply = async (
             e.guid,
             systemMessage,
             messages,
+            pendingGuidanceMessages.length,
           );
           messages = redisClient.sanitizeChatMessages(messages);
 
@@ -832,11 +700,8 @@ export const CApiReply = async (
           }
           Object.assign(params, getDeepThoughtReasoning(cfg));
           applyProviderBuiltinTools(params, cfg);
-          res = await requestChatCompletion(params, messages);
-          if (!res.choices || res.choices.length === 0) {
-            log("AI未返回内容");
-            return;
-          }
+          res = await requestChatCompletion(toolRounds.prepareParams(params), messages);
+          toolRounds.finishResponse(res);
           continue;
         }
 
@@ -847,7 +712,8 @@ export const CApiReply = async (
 
         if (normalizedToolCalls.length === 0) {
           log("工具调用列表无效，跳过本轮工具处理");
-          break;
+          rawResponseMessage.tool_calls = undefined;
+          continue;
         }
         // 只搜索工具的轮次不计入轮数上限
         const toolRound = toolRounds.record(normalizedToolCalls);
@@ -915,24 +781,15 @@ export const CApiReply = async (
         for (const toolCall of responseMessage.tool_calls) {
           throwIfAITurnAborted(aiTurn.signal);
           const functionName = toolCall.function.name;
+          const functionArgs = parseToolArguments(toolCall.function.arguments);
           await redisClient.pushAIToolLoopTool(
             e.guid,
             functionName,
             e.Platform,
             turnUserID,
+            turnId,
           );
           try {
-            let functionArgs: any = {};
-
-          try {
-            functionArgs = toolCall.function.arguments
-              ? JSON.parse(toolCall.function.arguments)
-              : {};
-          } catch (err) {
-            console.error(`工具参数解析失败：${functionName}`, functionName === "ManageCredentials" ? "[参数已隐藏]" : err);
-            functionArgs = {};
-          }
-
           // DescribeImage 优先使用当前消息中的真实图片地址
           if (
             functionName === "DescribeImage" &&
@@ -1038,7 +895,7 @@ export const CApiReply = async (
               if (update.final) {
                 await message.send(
                   update.image
-                    ? format(Text(summary), Image(update.image))
+                    ? format(Text(summary), Image(normalizeProgressImage(update.image)))
                     : format(Text(summary)),
                 );
                 return true;
@@ -1054,7 +911,7 @@ export const CApiReply = async (
               }
               await message.send(
                 update.image
-                  ? format(Text(summary), Image(update.image))
+                  ? format(Text(summary), Image(normalizeProgressImage(update.image)))
                   : format(Text(summary)),
               );
               return true;
@@ -1147,6 +1004,7 @@ export const CApiReply = async (
               e.Platform,
               turnUserID,
               functionName,
+              turnId,
             );
           }
         }
@@ -1162,6 +1020,7 @@ export const CApiReply = async (
           e.guid,
           e.Platform,
           messages,
+          turnId,
         );
         if (guidanceMessages.length > 0) {
           log("工具调用期间收到补充引导：", guidanceMessages.length);
@@ -1171,6 +1030,7 @@ export const CApiReply = async (
           e.guid,
           systemMessage,
           messages,
+          guidanceMessages.length,
         );
         messages = redisClient.sanitizeChatMessages(messages);
 
@@ -1196,19 +1056,12 @@ export const CApiReply = async (
           messages,
         );
 
-        // 检查是否还有工具调用需要处理
-        if (!res.choices || res.choices.length === 0) {
-          log("AI未返回内容");
-          return;
-        }
         if (toolRounds.finishResponse(res)) {
           log(`工具调用已达 ${MAX_TOOL_ROUNDS} 轮上限，强制收尾回复`);
-          break;
         }
       }
-    } finally {
-      await redisClient.releaseAIToolLoop(e.guid, turnUserID, e.Platform);
-    }
+    };
+    await runToolLoop();
 
     // 如果没有工具调用，处理最终回复
     let reply =
@@ -1228,28 +1081,29 @@ export const CApiReply = async (
       return;
     }
 
-    // 处理消息
-    // 提取ai发送的消息有多少条
+    throwIfAITurnAborted(aiTurn.signal);
     await sendAIReply(reply, cfg, e, message);
+    throwIfAITurnAborted(aiTurn.signal);
     if (
       e.name !== "private.message.create" &&
       e.UserId &&
       String(e.UserId) !== String(e.bot?.user_id || "")
     ) {
-      await redisClient.markFollowupWatch(
-        e.guid,
-        String(e.UserId),
-        e.Platform,
-      );
-      log("已开始监听该用户一分钟内的后续发言", e.UserId);
+      await redisClient.markFollowupWatch(e.guid, String(e.UserId), e.Platform)
+        .catch(() => console.warn("AI 回复已发送，记录跟进状态失败"));
     }
     const assistantMessage = res.choices?.[0]?.message;
     if (assistantMessage) {
-      if (!userMessagePersisted) await redisClient.addAIChatHistory(e.guid, usermessage);
-      await redisClient.addAIChatHistory(e.guid, {
-        ...assistantMessage,
-        content: reply,
-      });
+      try {
+        if (!userMessagePersisted) await redisClient.addAIChatHistory(e.guid, usermessage);
+        await redisClient.addAIChatHistory(e.guid, {
+          ...assistantMessage,
+          role: "assistant",
+          content: reply,
+        });
+      } catch {
+        console.warn("AI 回复已发送，保存聊天记录失败");
+      }
     }
 
     return {
@@ -1259,7 +1113,6 @@ export const CApiReply = async (
     progressStatus = isAITurnAbortError(error, aiTurn.signal)
       ? "interrupted"
       : "failed";
-    await redisClient.releaseAIToolLoop(e.guid, turnUserID, e.Platform);
     if (isAITurnAbortError(error, aiTurn.signal)) {
       log(`当前 AI 回复已停止: ${e.guid}`);
       return {
@@ -1267,18 +1120,18 @@ export const CApiReply = async (
         stopped: true,
       };
     }
-    console.error("AI回复出错", error);
-    await sendOutputText(
-      message,
-      "AI回复出错了\n" + error,
-      e.IsMaster === true,
-    );
-    return {
-      next: true,
-    };
+    const pending = await redisClient.drainAIGuidanceMessages(e.guid, e.Platform, turnId, "always")
+      .catch(() => []);
+    const unhandled = pending.filter((item) => item?.capiMessage?.role === "user").length;
+    const reason = formatAIError(error) + (unhandled ? `另有 ${unhandled} 条补充消息未处理，请重新发送。` : "");
+    console.error("AI 回复失败", reason);
+    if (typeof message?.sendAIError === "function") await message.sendAIError(reason);
+    else await sendOutputText(message, reason, e.IsMaster === true);
+    return { next: false };
   } finally {
-    await progress.finish(progressStatus);
-    await redisClient.releaseAIToolLoop(e.guid, turnUserID, e.Platform);
     aiTurn.finish();
+    await redisClient.releaseAIToolLoop(e.guid, turnUserID, e.Platform, turnId)
+      .catch(() => console.error("释放 AI 会话锁失败"));
+    await progress.finish(progressStatus);
   }
 };

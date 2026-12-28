@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { getConfigValue } from "alemonjs";
 import { AI_PROVIDERS, type AIConfig } from "./types";
 import { redis } from "./redis";
+import { abortAITurnsForHistory } from "./api/ai-turn";
+import { cancelPendingForHistory } from "./api/ai-queue";
 import {
   getAIToolLoopCurrentTool as readAIToolLoopCurrentTool,
   parseOwnedAIToolLoopState,
@@ -88,6 +89,13 @@ type ArchivedChatSearchResult = {
 
 const TOOL_LOOP_TTL_SECONDS = 3600;
 const TOOL_LOOP_STALE_MS = TOOL_LOOP_TTL_SECONDS * 1000;
+// KEYS[1] 为会话锁。每次变更都要在同一个 Redis 操作内验证所属进程和轮次。
+const MATCH_AI_TURN = `
+  local raw = redis.call("GET", KEYS[1])
+  if not raw then return 0 end
+  local ok, state = pcall(cjson.decode, raw)
+  if not ok or type(state) ~= "table" or state.ownerId ~= ARGV[1] or state.turnId ~= ARGV[2] then return 0 end
+`;
 export const AI_LOCKED_CONFIGS_KEY = "ai:locked:configs";
 export const NEXT_USER_MESSAGE_SUBSCRIPTION_TTL_SECONDS = 600;
 export const FOLLOWUP_WATCH_TTL_SECONDS = 60;
@@ -1566,6 +1574,19 @@ class db {
     return prompt;
   }
 
+  /** 仅在原始值未发生变化时写入，保持原有 JSON 格式。 */
+  private async replaceJSONIfUnchanged(key: string, raw: string | null, value: unknown) {
+    const updated = await this.redis.eval(
+      `
+      if (redis.call("GET", KEYS[1]) or "") ~= ARGV[1] then return 0 end
+      redis.call("SET", KEYS[1], ARGV[2])
+      return 1
+      `,
+      1, key, raw ?? "", JSON.stringify(value),
+    );
+    return Number(updated) === 1;
+  }
+
   /** 获取聊天历史 */
   async getAIChatHistory(guid: string): Promise<any[]> {
     const historyStr = await this.redis.get(`ai:history:${guid}`);
@@ -1573,19 +1594,22 @@ class db {
       const history = JSON.parse(historyStr);
       const sanitizedHistory = this.sanitizeAIChatHistory(history);
       if (JSON.stringify(history) !== JSON.stringify(sanitizedHistory)) {
-        await this.setAIChatHistory(guid, sanitizedHistory);
+        await this.replaceJSONIfUnchanged(`ai:history:${guid}`, historyStr, sanitizedHistory);
       }
       return sanitizedHistory;
     }
     return [];
   }
 
-  /** 设置聊天历史 */
+  /** 显式替换整段历史；基于旧记录的修改使用 updateAIChatHistory。 */
   async setAIChatHistory(guid: string, history: any[]): Promise<void> {
-    const sanitizedHistory = this.sanitizeAIChatHistory(history);
-    await this.redis.set(
-      `ai:history:${guid}`,
-      JSON.stringify(sanitizedHistory),
+    await this.redis.set(`ai:history:${guid}`, JSON.stringify(this.sanitizeAIChatHistory(history)));
+  }
+
+  /** 只压缩实际归档过的版本。归档期间若有追加或清空，保留数据库中的最新版本。 */
+  async storeCompressedHistory(guid: string, snapshot: any[], compressed: any[]): Promise<boolean> {
+    return this.replaceJSONIfUnchanged(
+      `ai:history:${guid}`, JSON.stringify(snapshot), this.sanitizeAIChatHistory(compressed),
     );
   }
 
@@ -1596,14 +1620,29 @@ class db {
 
   /** 批量添加聊天历史 */
   async addAIChatHistoryBatch(guid: string, dataList: any[]): Promise<any[]> {
-    const history = await this.getAIChatHistory(guid);
-    history.push(...dataList);
-    await this.setAIChatHistory(guid, history);
-    return history;
+    return this.updateAIChatHistory(guid, (history) => [...history, ...dataList]);
+  }
+
+  async updateAIChatHistory(guid: string, merge: (history: any[]) => any[]): Promise<any[]> {
+    return this.updateMessageList<any>(`ai:history:${guid}`, (history) =>
+      this.sanitizeAIChatHistory(merge(this.sanitizeAIChatHistory(history))),
+    );
+  }
+
+  /** 主对话、后台任务和面板并发写入时只重新合并历史，不重跑模型或工具。 */
+  async updateMessageList<T>(key: string, merge: (history: T[]) => T[]): Promise<T[]> {
+    for (;;) {
+      const raw = await this.redis.get(key);
+      const history = raw ? JSON.parse(raw) : [];
+      const next = merge(Array.isArray(history) ? history : []);
+      if (await this.replaceJSONIfUnchanged(key, raw, next)) return next;
+    }
   }
 
   /** 清除聊天历史 */
   async clearAIChatHistory(guid?: string): Promise<void> {
+    abortAITurnsForHistory(guid);
+    cancelPendingForHistory(guid);
     if (!guid) {
       const keys = await this.redis.keys(`ai:history:*`);
       for (const key of keys) {
@@ -1665,25 +1704,23 @@ class db {
     return JSON.parse(statsStr) as AIContextStats;
   }
 
-  /** 清理最后的N条聊天记录 */
+  /** 只保留最后 N 条聊天记录 */
   async clearLastNChatHistory(guid: string, n: number): Promise<void> {
-    const history = await this.getAIChatHistory(guid);
-    while (history.length > n) {
-      history.shift();
-    }
-    await this.setAIChatHistory(guid, history);
+    if (!Number.isSafeInteger(n) || n < 0) return;
+    await this.updateAIChatHistory(guid, (history) => n === 0 ? [] : history.slice(-n));
   }
 
   /** 归档当前聊天历史 */
   async archiveAIChatHistory(
     guid: string,
     options?: {
+      snapshot?: any[];
       reason?: string;
       summary?: string;
       detail?: string;
     },
   ): Promise<ArchivedChatRecord | null> {
-    const history = await this.getAIChatHistory(guid);
+    const history = options?.snapshot ?? await this.getAIChatHistory(guid);
     if (!Array.isArray(history) || history.length === 0) {
       return null;
     }
@@ -1791,6 +1828,11 @@ class db {
     );
   }
 
+  /** 先判断是否触发，限流或无权访问时不消耗订阅。 */
+  async hasNextUserMessageSubscription(guid: string, userID: string, platform?: string): Promise<boolean> {
+    return (await this.redis.exists(this.getNextUserMessageSubscriptionKey(guid, userID, platform))) === 1;
+  }
+
   /** 原子消费一次订阅，确保同一条订阅最多触发一条消息 */
   async consumeNextUserMessageSubscription(
     guid: string,
@@ -1862,6 +1904,7 @@ class db {
       name: string;
       text: string;
       mid?: string;
+      at?: number;
       isPrivate?: boolean;
     },
   ): Promise<void> {
@@ -1877,7 +1920,7 @@ class db {
       userID: String(entry.userID || ""),
       name: String(entry.name || entry.userID || "未知").slice(0, 80),
       text: text.slice(0, 300),
-      at: Date.now(),
+      at: entry.at ?? Date.now(),
       mid: String(entry.mid || "") || undefined,
     };
     const keep = Math.max(limit * 3, 20);
@@ -1899,6 +1942,7 @@ class db {
     platform?: string,
     count?: number,
     excludeMessageId?: string,
+    before?: number,
   ): Promise<ChatContextRecord[]> {
     if (!guid) return [];
     let limit = Number.isInteger(count)
@@ -1907,7 +1951,8 @@ class db {
     if (limit <= 0) return [];
     limit = Math.min(20, limit);
     const excludeMid = String(excludeMessageId || "");
-    const fetchCount = excludeMid ? limit + 1 : limit;
+    // 取完整的有界列表，后到的消息不应挤占排队用户的上下文条数。
+    const fetchCount = before == null ? limit + Number(Boolean(excludeMid)) : 60;
     const rows = await this.redis.lrange(
       this.getFollowupContextKey(guid, platform),
       -fetchCount,
@@ -1918,13 +1963,14 @@ class db {
       try {
         const item = JSON.parse(row) as ChatContextRecord;
         if (!item || typeof item.at !== "number" || !item.text) continue;
+        if (before != null && item.at >= before) continue;
         if (excludeMid && item.mid === excludeMid) continue;
         list.push(item);
       } catch {
         continue;
       }
     }
-    return list.slice(-limit);
+    return list.sort((a, b) => a.at - b.at).slice(-limit);
   }
 
   /**
@@ -1977,6 +2023,7 @@ class db {
       userID: string;
       name: string;
       text: string;
+      at?: number;
     },
   ): Promise<void> {
     if (!guid) return;
@@ -1989,7 +2036,7 @@ class db {
       userID: String(entry.userID || ""),
       name: String(entry.name || entry.userID || "未知").slice(0, 80),
       text: text || "[非文本消息]",
-      at: Date.now(),
+      at: entry.at ?? Date.now(),
     };
     const key = this.getFollowupLogKey(guid, platform);
     await this.redis
@@ -2003,6 +2050,7 @@ class db {
   async getFollowupMessages(
     guid: string,
     platform?: string,
+    before?: number,
   ): Promise<FollowupMessageRecord[]> {
     if (!guid) return [];
     const rows = await this.redis.lrange(
@@ -2010,19 +2058,20 @@ class db {
       0,
       -1,
     );
-    const cutoff = Date.now() - FOLLOWUP_WATCH_TTL_SECONDS * 1000;
+    const cutoff = (before ?? Date.now()) - FOLLOWUP_WATCH_TTL_SECONDS * 1000;
     const messages: FollowupMessageRecord[] = [];
     for (const row of rows) {
       try {
         const item = JSON.parse(row) as FollowupMessageRecord;
         if (!item || typeof item.at !== "number" || item.at < cutoff) continue;
+        if (before != null && item.at >= before) continue;
         if (!item.text) continue;
         messages.push(item);
       } catch {
         continue;
       }
     }
-    return messages;
+    return messages.sort((a, b) => a.at - b.at);
   }
 
   private getToolLoopStateKey(guid: string, platform?: string) {
@@ -2039,10 +2088,18 @@ class db {
     return `ai:guidance:${guid}`;
   }
 
+  /** 平台重复投递使用相同消息 ID，不能重复消耗订阅和频率额度。 */
+  async claimAIMessage(scope: string[], messageId: string): Promise<boolean> {
+    const key = "ai:received:" + JSON.stringify([...scope, messageId]);
+    return (await this.redis.set(key, "1", "EX", TOOL_LOOP_TTL_SECONDS, "NX")) === "OK";
+  }
+
   /** 获取聊天频率限制（0 表示不限制），默认每分钟 2 条 */
   async getChatRateLimit(guid: string): Promise<number> {
-    const stored = Number(await this.redis.get(`ai:chat_rate_limit:${guid}`));
-    return Number.isInteger(stored) && stored > 0 ? stored : 2;
+    const raw = await this.redis.get(`ai:chat_rate_limit:${guid}`);
+    if (raw === "0") return 0;
+    const stored = Number(raw);
+    return Number.isSafeInteger(stored) && stored > 0 ? stored : 2;
   }
 
   /** 设置聊天频率限制（limit<=0 表示关闭限制） */
@@ -2057,76 +2114,72 @@ class db {
     userID: string,
     limit: number,
     windowSeconds = 60,
+    platform?: string,
   ): Promise<boolean> {
     if (limit <= 0) return true;
     const now = Date.now();
     const windowMs = windowSeconds * 1000;
-    const key = `ai:chat_rate_used:${guid}:${userID}`;
-    const member = `${now}:${Math.random().toString(36).slice(2, 8)}`;
-    const results = await this.redis
-      .pipeline()
-      .zremrangebyscore(key, 0, now - windowMs)
-      .zadd(key, now, member)
-      .zcard(key)
-      .expire(key, windowSeconds * 2 + 60)
-      .exec();
-    const count = Number(results?.[2]?.[1] ?? 0);
-    return count <= limit;
+    const key = `ai:chat_rate_used:${guid}:${userID}` + (platform ? `:${platform}` : "");
+    // 清理、检查、占用必须原子完成，超限的消息不延长限制。
+    const allowed = await this.redis.eval(
+      `
+      redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", ARGV[1])
+      if redis.call("ZCARD", KEYS[1]) >= tonumber(ARGV[2]) then return 0 end
+      redis.call("ZADD", KEYS[1], ARGV[3], ARGV[4])
+      redis.call("EXPIRE", KEYS[1], ARGV[5])
+      return 1
+      `,
+      1, key, now - windowMs, limit, now, randomUUID(), windowSeconds * 2 + 60,
+    );
+    return Number(allowed) === 1;
   }
-  /** 设置工具调用中的处理状态 */
+  /** 同一个平台、会话只能有一轮持锁。旧的补充消息不能传给新发言人。 */
   async acquireAIToolLoop(
     guid: string,
     userID: string,
     platform?: string,
+    turnId: string = randomUUID(),
+    acceptingGuidance = true,
   ): Promise<boolean> {
     const now = Date.now();
     const state: AIToolLoopState = {
       processing: true,
       ownerId: PROCESS_INSTANCE_ID,
+      turnId,
+      acceptingGuidance,
       userID,
       startedAt: now,
       updatedAt: now,
       toolStack: [],
     };
-    const result = await this.redis.set(
-      this.getToolLoopStateKey(guid, platform),
-      JSON.stringify(state),
-      "EX",
-      TOOL_LOOP_TTL_SECONDS,
-      "NX",
+    const acquired = await this.redis.eval(
+      `
+      if not redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[2], "NX") then return 0 end
+      redis.call("DEL", KEYS[2])
+      return 1
+      `,
+      2, this.getToolLoopStateKey(guid, platform), this.getGuidanceMessageKey(guid, platform),
+      JSON.stringify(state), TOOL_LOOP_TTL_SECONDS,
     );
-    return result === "OK";
+    return Number(acquired) === 1;
   }
 
   async releaseAIToolLoop(
     guid: string,
     userID: string,
-    platform?: string,
+    platform: string | undefined,
+    turnId: string,
   ): Promise<boolean> {
-    const keys = [
-      this.getToolLoopStateKey(guid, platform),
-      `ai:tool_loop_processing:${guid}`,
-    ].filter((key, index, values) => values.indexOf(key) === index);
     const released = await this.redis.eval(
-      `
-      local released = 0
-      for _, key in ipairs(KEYS) do
-        local value = redis.call("GET", key)
-        if value and value ~= "1" then
-          local ok, state = pcall(cjson.decode, value)
-          if ok and tostring(state.userID or "") == ARGV[1] then
-            redis.call("DEL", key)
-            released = released + 1
-          end
-        end
-      end
-      return released
+      `${MATCH_AI_TURN}
+      if state.userID ~= ARGV[3] then return 0 end
+      redis.call("DEL", KEYS[1], KEYS[2])
+      return 1
       `,
-      keys.length,
-      ...keys,
-      userID,
+      2, this.getToolLoopStateKey(guid, platform), this.getGuidanceMessageKey(guid, platform),
+      PROCESS_INSTANCE_ID, turnId, userID,
     );
-    return Number(released) > 0;
+    return Number(released) === 1;
   }
 
   async setAIToolLoopProcessing(
@@ -2136,54 +2189,36 @@ class db {
     userID = "",
   ): Promise<void> {
     if (processing) {
-      const now = Date.now();
-      const state: AIToolLoopState = {
-        processing: true,
-        ownerId: PROCESS_INSTANCE_ID,
-        userID,
-        startedAt: now,
-        updatedAt: now,
-        toolStack: [],
-      };
-      await this.redis.set(
-        this.getToolLoopStateKey(guid, platform),
-        JSON.stringify(state),
-        "EX",
-        TOOL_LOOP_TTL_SECONDS,
-      );
+      await this.acquireAIToolLoop(guid, userID, platform);
       return;
     }
-    const keys = [
-      this.getToolLoopStateKey(guid, platform),
-      `ai:tool_loop_processing:${guid}`,
-    ];
-    await this.redis.del(...keys);
+    const state = await this.getAIToolLoopState(guid, platform);
+    if (state?.turnId && (!userID || state.userID === userID)) {
+      await this.releaseAIToolLoop(guid, state.userID, platform, state.turnId);
+    }
   }
 
-  /** 获取工具调用中的处理状态 */
+  /** 清理损坏的锁前再次核对原值，不能删除刚接手的新会话或其他平台的数据。 */
   async getAIToolLoopState(
     guid: string,
     platform?: string,
   ): Promise<AIToolLoopState | null> {
     const key = this.getToolLoopStateKey(guid, platform);
-    let processing = await this.redis.get(key);
-    if (!processing && platform) {
-      processing = await this.redis.get(`ai:tool_loop_processing:${guid}`);
+    for (;;) {
+      const raw = await this.redis.get(key);
+      if (!raw) return null;
+      const state = parseOwnedAIToolLoopState(raw, PROCESS_INSTANCE_ID, TOOL_LOOP_STALE_MS);
+      if (state) return state;
+      const removed = await this.redis.eval(
+        `
+        if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+        redis.call("DEL", KEYS[1], KEYS[2])
+        return 1
+        `,
+        2, key, this.getGuidanceMessageKey(guid, platform), raw,
+      );
+      if (Number(removed) === 1) return null;
     }
-    if (!processing) return null;
-
-    const state = parseOwnedAIToolLoopState(
-      processing,
-      PROCESS_INSTANCE_ID,
-      TOOL_LOOP_STALE_MS,
-    );
-    if (!state) {
-      await this.clearAITransientState(guid);
-      return null;
-    }
-    const ttl = await this.redis.ttl(key);
-    if (ttl === -1) await this.redis.expire(key, TOOL_LOOP_TTL_SECONDS);
-    return state;
   }
 
   async getAIToolLoopProcessing(
@@ -2199,10 +2234,11 @@ class db {
     toolName: string,
     platform?: string,
     userID = "",
+    turnId?: string,
   ): Promise<void> {
     const name = String(toolName || "").trim();
     if (!name) return;
-    await this.mutateAIToolLoopState(guid, platform, userID, (state) => {
+    await this.mutateAIToolLoopState(guid, platform, userID, turnId, (state) => {
       state.toolStack = [...(state.toolStack || []), name];
     });
   }
@@ -2216,8 +2252,9 @@ class db {
     platform?: string,
     userID = "",
     expectedTool?: string,
+    turnId?: string,
   ): Promise<void> {
-    await this.mutateAIToolLoopState(guid, platform, userID, (state) => {
+    await this.mutateAIToolLoopState(guid, platform, userID, turnId, (state) => {
       const stack = [...(state.toolStack || [])];
       if (stack.length === 0) {
         state.toolStack = [];
@@ -2240,6 +2277,7 @@ class db {
     guid: string,
     platform: string | undefined,
     userID: string,
+    turnId: string | undefined,
     mutator: (state: AIToolLoopState) => void,
   ): Promise<boolean> {
     const key = this.getToolLoopStateKey(guid, platform);
@@ -2250,7 +2288,7 @@ class db {
       PROCESS_INSTANCE_ID,
       TOOL_LOOP_STALE_MS,
     );
-    if (!current) return false;
+    if (!current || (turnId && current.turnId !== turnId)) return false;
     if (userID && current.userID && current.userID !== userID) return false;
     const now = Date.now();
     const state: AIToolLoopState = {
@@ -2259,71 +2297,71 @@ class db {
       toolStack: [...(current.toolStack || [])],
     };
     mutator(state);
-    await this.redis.set(
-      key,
-      JSON.stringify(state),
-      "EX",
-      TOOL_LOOP_TTL_SECONDS,
+    const updated = await this.redis.eval(
+      `
+      if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+      redis.call("SET", KEYS[1], ARGV[2], "EX", ARGV[3])
+      return 1
+      `,
+      1, key, raw, JSON.stringify(state), TOOL_LOOP_TTL_SECONDS,
     );
-    return true;
+    return Number(updated) === 1;
   }
 
-  /** 获取工具调用期间追加的引导消息 */
+  /** 获取当前平台当前轮的补充消息。每条独立编码，保留嵌套数组和大整数文本。 */
   async getAIGuidanceMessages(guid: string, platform?: string): Promise<any[]> {
-    const key = this.getGuidanceMessageKey(guid, platform);
-    let queueStr = await this.redis.get(key);
-    if (!queueStr && platform) {
-      queueStr = await this.redis.get(`ai:guidance:${guid}`);
-    }
-    if (!queueStr) {
-      return [];
-    }
-    try {
-      const queue = JSON.parse(queueStr);
-      return Array.isArray(queue) ? queue : [];
-    } catch {
-      await this.clearAIGuidanceMessages(guid);
-      return [];
-    }
+    const rows = await this.redis.lrange(this.getGuidanceMessageKey(guid, platform), 0, -1);
+    return rows.map((row) => JSON.parse(row));
   }
 
-  /** 追加工具调用期间的引导消息 */
+  /** 同时校验轮次、发言人和接收状态。返回 0 时调用方要独立排队或直接投递。 */
   async addAIGuidanceMessage(
     guid: string,
     data: any,
-    platform?: string,
-  ): Promise<any[]> {
-    const queue = await this.getAIGuidanceMessages(guid, platform);
-    queue.push(data);
-    await this.redis.set(
-      this.getGuidanceMessageKey(guid, platform),
-      JSON.stringify(queue),
-      "EX",
-      TOOL_LOOP_TTL_SECONDS,
+    platform: string | undefined,
+    turnId: string,
+    userID: string,
+  ): Promise<number> {
+    const length = await this.redis.eval(
+      `${MATCH_AI_TURN}
+      if state.userID ~= ARGV[3] or not state.acceptingGuidance then return 0 end
+      local count = redis.call("RPUSH", KEYS[2], ARGV[4])
+      redis.call("EXPIRE", KEYS[2], ARGV[5])
+      return count
+      `,
+      2, this.getToolLoopStateKey(guid, platform), this.getGuidanceMessageKey(guid, platform),
+      PROCESS_INSTANCE_ID, turnId, userID, JSON.stringify(data), TOOL_LOOP_TTL_SECONDS,
     );
-    return queue;
+    return Number(length);
   }
 
-  /** 提取并清空工具调用期间的引导消息 */
+  /** 正常完成时仅在队列为空时关闭入口。失败时同时关闭并取回尚未处理的消息。 */
   async drainAIGuidanceMessages(
     guid: string,
-    platform?: string,
+    platform: string | undefined,
+    turnId: string,
+    closeWhenEmpty: boolean | "always" = false,
   ): Promise<any[]> {
-    const queue = await this.getAIGuidanceMessages(guid, platform);
-    await this.clearAIGuidanceMessages(guid, platform);
-    return queue;
-  }
-
-  /** 清空工具调用期间的引导消息 */
-  async clearAIGuidanceMessages(
-    guid: string,
-    platform?: string,
-  ): Promise<void> {
-    const keys = [
-      this.getGuidanceMessageKey(guid, platform),
-      `ai:guidance:${guid}`,
-    ];
-    await this.redis.del(...keys);
+    const rows = await this.redis.eval(
+      `${MATCH_AI_TURN}
+      local rows = redis.call("LRANGE", KEYS[2], 0, -1)
+      if #rows > 0 then
+        redis.call("DEL", KEYS[2])
+      end
+      if ARGV[3] == "always" or (#rows == 0 and ARGV[3] == "1") then
+        state.acceptingGuidance = false
+        redis.call("SET", KEYS[1], cjson.encode(state), "EX", ARGV[4])
+      end
+      return rows
+      `,
+      2, this.getToolLoopStateKey(guid, platform), this.getGuidanceMessageKey(guid, platform),
+      PROCESS_INSTANCE_ID, turnId, closeWhenEmpty === "always" ? "always" : closeWhenEmpty ? "1" : "0",
+      TOOL_LOOP_TTL_SECONDS,
+    );
+    if (!Array.isArray(rows)) {
+      throw Object.assign(new Error("当前 AI 会话已结束"), { aiTurnAborted: true });
+    }
+    return rows.map((row) => JSON.parse(row));
   }
 
   /** 存储摘要,全局共享 */
@@ -2865,9 +2903,22 @@ class db {
       .sort((a, b) => a.runAt - b.runAt);
   }
 
-  /** 更新定时 AI 任务的下一次触发时间 */
-  async updateScheduledAITask(task: ScheduledAITask): Promise<void> {
-    await this.redis.hset("ai:scheduled_tasks", task.id, JSON.stringify(task));
+  /** 获得会话锁后再领取。其他轮询已处理、被取消或改期的任务不能再次执行。 */
+  async claimScheduledAITask(task: ScheduledAITask, nextRunAt?: number): Promise<boolean> {
+    const claimed = await this.redis.eval(
+      `
+      if redis.call("HGET", KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+      if ARGV[3] == "" then
+        redis.call("HDEL", KEYS[1], ARGV[1])
+      else
+        redis.call("HSET", KEYS[1], ARGV[1], ARGV[3])
+      end
+      return 1
+      `,
+      1, "ai:scheduled_tasks", task.id, JSON.stringify(task),
+      nextRunAt == null ? "" : JSON.stringify({ ...task, runAt: nextRunAt }),
+    );
+    return Number(claimed) === 1;
   }
 
   /** 删除定时 AI 任务 */
@@ -2911,6 +2962,13 @@ class db {
   /** 设置或更新当前会话心跳 */
   async setHeartbeatTask(task: HeartbeatTask): Promise<void> {
     await this.redis.set(`ai:heartbeat:${task.guid}`, JSON.stringify(task));
+  }
+
+  async claimHeartbeatTask(task: HeartbeatTask, nextRunAt: number): Promise<boolean> {
+    return this.replaceJSONIfUnchanged(`ai:heartbeat:${task.guid}`, JSON.stringify(task), {
+      ...task,
+      nextRunAt,
+    });
   }
 
   /** 关闭当前会话心跳 */
@@ -2981,18 +3039,16 @@ class db {
   /** 获取所有工具状态 */
   async getAllToolStatus(guid: string): Promise<Record<string, string>> {
     const tools = await this.getToolDefinitions();
-    const status: Record<string, string> = {};
-    for (const tool of tools) {
-      const toolName = tool.type === "function" ? tool.function.name : "";
-      status[toolName] = await this.getToolStatus(guid, toolName);
-    }
-    return status;
+    const names = tools.flatMap((tool) => tool.type === "function" ? [tool.function.name] : []);
+    if (!names.length) return {};
+    const statuses = await this.redis.mget(...names.map((name) => `ai:tool:disable:${guid}:${name}`));
+    return Object.fromEntries(names.map((name, index) => [name, statuses[index] || "0"]));
   }
 
   // 获取所有可用工具,返回完整工具
-  async getAvailableTools(guid: string): Promise<any[]> {
+  async getAvailableTools(guid: string, status?: Record<string, string>): Promise<any[]> {
     const tools = await this.getToolDefinitions();
-    const toolStatus = await this.getAllToolStatus(guid);
+    const toolStatus = status ?? await this.getAllToolStatus(guid);
     const availableTools = tools.filter((tool) => {
       const toolName = tool.type === "function" ? tool.function.name : "";
       return !toolStatus[toolName] || toolStatus[toolName] === "0";

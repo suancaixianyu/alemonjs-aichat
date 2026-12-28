@@ -126,3 +126,11 @@ test("组织验证错误给出可执行提示", () => {
   assert.match(message, /已被接口识别/);
   assert.match(message, /Verify Organization/);
 });
+
+test("GPT 画图错误保留状态和原因，隐藏上游返回的密钥和地址", () => {
+  const message = formatGPTImageError({
+    status: 401, error: { message: "wrong key sk-private at https://example.invalid" },
+  }, "image");
+  assert.match(message, /认证失败.*401/);
+  assert.doesNotMatch(message, /sk-private|example\.invalid/);
+});

@@ -26,9 +26,10 @@ export const redactSavedCredentialContext = async (name: string, args: any, resu
     }
   };
   for (const object of objects) scrub(object);
-  const history = await historyClient.getAIChatHistory(guid);
-  scrub(history);
-  await historyClient.setAIChatHistory(guid, history);
+  await historyClient.updateAIChatHistory(guid, (history: any[]) => {
+    scrub(history);
+    return history;
+  });
 };
 
 /** 每次派发都覆盖真实身份；主人私聊及其后台任务不额外要求确认码。 */

@@ -1,6 +1,8 @@
-import { useClient } from "alemonjs";
+import { format, Text, useClient, useMessage } from "alemonjs";
 import { API } from "@alemonjs/onebot";
 import redisClient from "@src/config";
+import { settingCommands } from "@src/utils/command-patterns";
+import { getStableMessageId, messageReceivedAt } from "@src/api/incoming-message";
 import {
   normalizeLoginInfo,
   unwrapOneBotData,
@@ -8,15 +10,33 @@ import {
 
 const selects = onSelects(["message.create", "private.message.create"]);
 
+// 兼容框架包装的结果数组、接口响应和直接返回的对象。
+const clientPayload = (value: any) => {
+  let data = Array.isArray(value) ? value[0] : value;
+  for (let depth = 0; depth < 2 && data && typeof data === "object"; depth++) {
+    if (Number(data.code) === 4000) return null;
+    if (!data.data || typeof data.data !== "object" || data.content != null || data.botUser) break;
+    data = data.data;
+  }
+  return data && typeof data === "object" ? data : null;
+};
+
+const normalizeReply = (reply: any) => {
+  const content = Array.isArray(reply.message) ? reply.message : reply.content ?? reply.message;
+  const message = Array.isArray(content)
+    ? content.filter((part) => part?.type && part?.data)
+    : typeof content === "string" ? [{ type: "text", data: { text: content } }] : [];
+  return { ...reply, message };
+};
+
 // 中间件
 export default onMiddleware(selects, async (event, next) => {
+  const receivedAt = event["__aiReceivedAt"] ??= messageReceivedAt();
   // const config = getConfigValue().aiChat || {};
   // console.log("原始事件:", event.value);
 
   // 平台级 bot 信息开关指令，置于最前面：即使 bot 信息接口出现故障也能正常触发
-  const botInfoCommand = String(event?.MessageText || event?.msg || "").match(
-    /^(\/|#)(开启|关闭)bot信息$/i,
-  );
+  const botInfoCommand = String(event?.MessageText || event?.msg || "").trim().match(settingCommands.botInfo);
   if (botInfoCommand) {
     const enable = botInfoCommand[2] === "开启";
     await redisClient.setBotInfoSwitch(event.Platform, enable);
@@ -48,16 +68,17 @@ export default onMiddleware(selects, async (event, next) => {
   // 终端
   if (event.Platform == "testone") {
     // 处理图片消息
-    event["img"] = event.value
+    const segments = Array.isArray(event.value) ? event.value : [];
+    event["img"] = segments
       .filter((item) => item.type === "image" || item.type === "Image")
       .map((item) => item.value);
 
     // 处理at消息
-    event["at"] = event.value
+    event["at"] = segments
       .filter((item) => item.type === "at" || item.type === "Mention")
       .map((item) => ({
         type: "at",
-        data: { qq: item.value, nickname: item.options.name },
+        data: { qq: item.value, nickname: item.options?.name },
       }));
 
     // 是否at机器人
@@ -79,8 +100,6 @@ export default onMiddleware(selects, async (event, next) => {
 
   // onebot平台特有处理 //
   if (event.Platform == "onebot") {
-    console.log("onebot");
-
     // 获取客户端
     const [onebotClient] = useClient(event, API);
 
@@ -95,7 +114,6 @@ export default onMiddleware(selects, async (event, next) => {
         // @alemonjs/onebot send() resolves parsedMessage.data directly
         // ({ user_id, nickname }), not the old [{ code, data }] wrapper.
         const botInfo = await onebotClient.getLoginInfo();
-        console.log("botInfo: ", botInfo);
         const normalized = normalizeLoginInfo(botInfo);
         if (!normalized.ok) {
           // timeout / missing ws / invalid — fallback only; voice is unrelated
@@ -137,14 +155,14 @@ export default onMiddleware(selects, async (event, next) => {
           : event["nickname"]; // 群管理员或群主添加前缀
 
 
-    // 处理at消息
+    // 简化事件的 message 可能是纯文本，不直接按消息段数组访问。
+    const segments = Array.isArray(event.value?.message) ? event.value.message : [];
     event["at"] = await Promise.all(
-      (event.value?.message ?? [])
+      segments
         .filter(
-          (item: { type: string; data: { qq: number } }) => item.type === "at",
+          (item: { type: string; data: { qq: number } }) => item?.type === "at" && item.data?.qq != null,
         )
         .map(async (item: { type: string; data: { qq: number } }) => {
-          console.log("item", item);
           try {
             const atInfo = await onebotClient.send({
               action: "get_stranger_info",
@@ -173,16 +191,16 @@ export default onMiddleware(selects, async (event, next) => {
     );
 
     // 是否at机器人
-    event["atBot"] = event["at"].find((item) => item.data.qq == event.BotId);
+    event["atBot"] = Boolean(event.IsAtMe) || event["at"].some((item) => item.data.qq == event.BotId);
 
     // 处理图片消息
-    event["img"] = (event.value?.message ?? [])
-      .filter((item) => item.type === "image" || item.type === "Image")
+    event["img"] = segments
+      .filter((item) => (item?.type === "image" || item?.type === "Image") && item.data?.url)
       .map((item) => item.data.url);
 
     // 处理回复消息
-    const replyData = (event.value?.message ?? []).find(
-      (item) => item.type === "reply",
+    const replyData = segments.find(
+      (item) => item?.type === "reply" && item.data?.id != null,
     );
     if (replyData) {
       event["replyMessageId"] = String(replyData.data.id);
@@ -196,8 +214,7 @@ export default onMiddleware(selects, async (event, next) => {
         if (!replyPayload) {
           throw new Error("获取回复消息失败，数据格式不正确");
         }
-        console.log("replyPayload;", JSON.stringify(replyPayload, null, 2));
-        event["reply"] = replyPayload;
+        event["reply"] = normalizeReply(replyPayload);
         if (replyPayload.sender?.user_id == event.BotId) {
           event["atBot"] = true;
         }
@@ -209,7 +226,7 @@ export default onMiddleware(selects, async (event, next) => {
 
   // sc社区
   if (event.Platform == "scbbs") {
-    const ScbbsAPI = await import("@alemonjs/scbbs");
+    const { API: ScbbsAPI } = await import("@alemonjs/scbbs");
 
     const [client] = useClient(event, ScbbsAPI);
     const isPrivate = event.name === "private.message.create";
@@ -291,15 +308,10 @@ export default onMiddleware(selects, async (event, next) => {
         const replyMsg = isPrivate
           ? await client.getMessage(event.replyId)
           : await client.getGroupMessage(event.replyId);
-        console.log("获取回复", replyMsg);
-
-        // useClient 可能包装成结果数组，也兼容直接返回 data
-        const replyData = Array.isArray(replyMsg)
-          ? (replyMsg[0]?.data ?? replyMsg[0])
-          : replyMsg;
+        const replyData = clientPayload(replyMsg);
 
         if (replyData) {
-          event["reply"] = replyData;
+          event["reply"] = normalizeReply(replyData);
           const fromUserId =
             replyData.fromUserId ??
             replyData.author?.id ??
@@ -316,142 +328,86 @@ export default onMiddleware(selects, async (event, next) => {
 
   // 泡泡平台
   if (event.Platform == "bubble") {
-    const BubbleAPI = await import("@alemonjs/bubble");
-    const CDN_URL = "https://bubble-oss-files.alemonjs.com/";
+    const { API: BubbleAPI } = await import("@alemonjs/bubble");
     const [client] = useClient(event, BubbleAPI);
-
-    event["uidkey"] = `${event["guid"]}:${event.value.author}(${event.UserId})`; // 唯一标识
+    const cdn = "https://bubble-oss-files.alemonjs.com/";
+    const fileUrl = (url: string) => /^https?:\/\//i.test(url) ? url : cdn + url.replace(/^\/+/, "");
+    const author = event.value?.author?.name || event.value?.author || event.UserName;
+    event["uidkey"] = `${event.guid}:${author}(${event.UserId})`;
     event["nickname"] =
-      `${event.name == "private.message.create" ? "[私信]" : ""}${event.value.author}(${event.UserId})`; // 昵称(用户名+QQ号)
+      `${event.name == "private.message.create" ? "[私信]" : ""}${author}(${event.UserId})`;
 
-    event["user_id"] = event.UserId;
-    event["guid"] = event.ChannelId ?? event.UserId;
-    let botUserId = "";
-    if (botInfoSwitch === "0") {
-      botUserId = String(event.BotId || "");
-      event["bot"] = {
-        nickname: "小喵酱",
-        user_id: botUserId,
-      };
-      event["botInfoFault"] = true;
-    } else {
-      const botInfo: any = await client.getMe();
-      botUserId = String(botInfo[0].data.botUser.id || "");
-      event["bot"] = {
-        nickname: botInfo[0].data.botUser.name,
-        user_id: botUserId,
-      };
-    }
-
-    event["at"] =
-      event.value.content.match(/<@!?(\d+)>/g)?.map((mention: string) => {
-        return {
-          type: "at",
-          data: {
-            qq: mention.match(/<@!?(\d+)>/)![1],
-          },
-        };
-      }) || [];
-    event["atBot"] = event["at"].find(
-      (item: { data: { qq: string } }) => item.data.qq == botUserId,
-    )
-      ? true
-      : false;
-    event["originalMsg"] = event.value.content; // 原始消息内容
-    event["img"] =
-      event.value.fileMeta &&
-      event.value.fileMeta.contentType?.startsWith("image/")
-        ? [CDN_URL + event.value.fileMeta.url]
-        : [];
-
-    if (event.value.replyToId) {
-      event["replyMessageId"] = String(event.value.replyToId);
-      const channelMessages = await client.request({
-        method: "GET",
-        url: `/channels/${event.ChannelId}/messages/${event.value.replyToId}`,
-      });
-
-      if (channelMessages[0].data.authorId == botUserId) {
-        event["atBot"] = true;
-      }
-
-      const replyType = channelMessages[0].data.type;
-      const replyFileMeta = channelMessages[0].data.fileMeta;
-      const replyData = {
-        ...channelMessages[0].data,
-        message: [
-          {
-            type: "text",
-            data: {
-              text: channelMessages[0].data.content || "",
-            },
-          },
-          ...(replyType === "image"
-            ? replyFileMeta.attachments
-              ? replyFileMeta.attachments.map((item: any) => {
-                  console.log("item", item, item.url);
-
-                  return {
-                    type: "image",
-                    data: {
-                      url: CDN_URL + item.url,
-                    },
-                  };
-                })
-              : [
-                  {
-                    type: "image",
-                    data: {
-                      url: CDN_URL + replyFileMeta.url,
-                    },
-                  },
-                ]
-            : []),
-        ],
-      };
-
-      console.log("获取到的回复消息", JSON.stringify(channelMessages, null, 2));
-      console.log("处理后的回复", JSON.stringify(replyData, null, 2));
-      event["reply"] = replyData;
-    }
-  }
-
-  // 记录最近几条群消息作为上下文，供 AI 接话时理解语境。私聊内容不写入。
-  if (
-    event.name !== "private.message.create" &&
-    String(event.UserId || "") !== String(event.bot?.user_id || "")
-  ) {
-    const contextImageMark =
-      Array.isArray(event.img) && event.img.length > 0 ? " [图片]" : "";
-    const contextText = `${String(event.msg || "")}${contextImageMark}`.trim();
-    // 指令不进入聊天记录，避免 /设置聊天记录 之类的命令污染上下文
-    if (contextText && !/^[/#]/.test(contextText)) {
+    let botInfo;
+    if (botInfoSwitch !== "0") {
       try {
-        await redisClient.appendChatContext(event.guid, event.Platform, {
-          userID: String(event.UserId || ""),
-          name: String(event.UserName || event.UserId || ""),
-          text: contextText,
-          mid: String((event as any).MessageId || ""),
-        });
-      } catch (err) {
-        console.log("记录会话上下文失败", err);
+        const data = clientPayload(await client.getMe());
+        botInfo = data?.botUser ?? data;
+      } catch {
+        console.warn("Bubble 机器人信息不可用，使用事件中的账号信息");
+      }
+    }
+    const botUserId = String(botInfo?.id ?? event.BotId ?? "");
+    event["bot"] = { nickname: botInfo?.name || "小喵酱", user_id: botUserId };
+    if (!botInfo?.name || !botInfo?.id) event["botInfoFault"] = true;
+
+    const content = String(event.value?.content ?? event.msg ?? "");
+    event["at"] = Array.from(content.matchAll(/<@!?(\d+)>/g), (match) => ({
+      type: "at", data: { qq: match[1] },
+    }));
+    event["atBot"] = Boolean(event.IsAtMe) ||
+      event["at"].some((item) => item.data.qq === botUserId);
+    event["originalMsg"] = content;
+    const file = event.value?.fileMeta;
+    event["img"] = file?.contentType?.startsWith("image/") && typeof file.url === "string" && file.url
+      ? [fileUrl(file.url)] : [];
+
+    if (event.value?.replyToId) {
+      event["replyMessageId"] = String(event.value.replyToId);
+      try {
+        const reply = clientPayload(await client.request({
+          method: "GET",
+          url: `/channels/${event.ChannelId}/messages/${event.value.replyToId}`,
+        }));
+        if (reply) {
+          if (botUserId && String(reply.authorId) === botUserId) event["atBot"] = true;
+          const normalized = normalizeReply(reply);
+          if (reply.type === "image") {
+            const meta = reply.fileMeta;
+            const attachments = Array.isArray(meta?.attachments) ? meta.attachments : [meta];
+            for (const item of attachments) {
+              if (typeof item?.url === "string" && item.url) {
+                normalized.message.push({ type: "image", data: { url: fileUrl(item.url) } });
+              }
+            }
+          }
+          event["reply"] = normalized;
+        }
+      } catch {
+        console.warn("Bubble 引用消息不可用，继续处理当前消息");
       }
     }
   }
 
-  // 在进入具体响应路由前记录群消息，避免非 AI 路由消费消息时漏记。
+  // 群聊上下文和一分钟跟进共用接收时间。私聊、机器人回声和指令都不入库。
   if (
     event.name !== "private.message.create" &&
     String(event.UserId || "") !== String(event.bot?.user_id || "") &&
-    (await redisClient.isFollowupWindowActive(event.guid, event.Platform))
+    !/^\s*[/#]/.test(event.msg)
   ) {
-    const imageMark =
-      Array.isArray(event.img) && event.img.length > 0 ? " [图片]" : "";
-    await redisClient.appendFollowupMessage(event.guid, event.Platform, {
+    const imageMark = Array.isArray(event.img) && event.img.length > 0 ? " [图片]" : "";
+    const entry = {
       userID: String(event.UserId || ""),
       name: String(event.UserName || event.UserId || ""),
       text: `${String(event.msg || "")}${imageMark}`.trim(),
-    });
+      at: receivedAt,
+    };
+    const results = await Promise.allSettled([
+      redisClient.appendChatContext(event.guid, event.Platform, { ...entry, mid: getStableMessageId(event) }),
+      redisClient.appendFollowupMessage(event.guid, event.Platform, entry),
+    ]);
+    if (results.some((item) => item.status === "rejected")) {
+      console.warn("记录群聊上下文失败，继续处理当前消息");
+    }
   }
 
   return next();

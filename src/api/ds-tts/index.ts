@@ -77,10 +77,8 @@ export async function dsTtsSpeak(options: {
     };
   }
 
-  const store = getDsTtsConfigStore();
-  await store.load();
-  const engine = getDsTtsEngine(store);
-
+  // 先同步登记请求，配置和缓存的读取顺序由合成引擎统一管理。
+  const engine = getDsTtsEngine();
   const result = await engine.synthesize({
     text,
     ...(voiceRaw ? { voice: voiceRaw } : {}),

@@ -153,7 +153,7 @@ export class ConfigStore {
   }
 
   async view(): Promise<DsTtsConfigView> {
-    await this.refresh();
+    await this.load();
     return this.applyOverlay();
   }
 

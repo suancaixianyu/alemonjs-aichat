@@ -100,6 +100,17 @@ test("只取最近 N 条，并能按消息 ID 排除当前这条", async () => {
   );
 });
 
+test("排队期间涌入的新消息不会出现在旧消息的上下文，乱序写入按接收时间排列", async () => {
+  const guid = "g-delayed";
+  for (const index of [3, 1, 4, 2, 5, 6, 7, 8, 9, 10]) {
+    await add(guid, index, { at: 1000 + index / 10 });
+  }
+  const earlier = await db.getChatContext(guid, "onebot", 3, "", 1000.4);
+  assert.deepEqual(earlier.map((item) => item.text), ["消息1", "消息2", "消息3"]);
+  const evicted = await db.getChatContext(guid, "onebot", 3, "m0", 1000);
+  assert.deepEqual(evicted, []);
+});
+
 test("私聊内容不写入群聊上下文", async () => {
   await add("g-private", 1, { isPrivate: true });
   assert.deepEqual(await db.getChatContext("g-private", "onebot"), []);
