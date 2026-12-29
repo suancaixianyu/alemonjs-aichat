@@ -1,5 +1,5 @@
 import { appendForwards } from "./forward";
-import { getMessageTimeString } from "@src/api/format";
+import { getDateString, getMessageTimeString } from "@src/api/format";
 import { loadSkills } from "@src/api/loadSkill";
 import { buildUserPermissionPrompt } from "@src/api/user-permission";
 import { toolSessionController } from "@src/api/tool-session-controller";
@@ -503,7 +503,6 @@ export const getChatConfig = async (
   技能列表:
   ${skills.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}
   ---
-  ${memoryPrompt}
   
   ## 关于回复格式:
   ### 用户发言
@@ -546,7 +545,7 @@ export const getChatConfig = async (
   
   #### 基础状态信息:
   这里的信息会实时变化,根据需要进行获取使用
-  当前完整时间:${getMessageTimeString()}
+  当前日期:${getDateString()}
   当前账号真实名字:${botInfoFault ? "未读到，不要用记忆里的名字顶替" : botName}
   当前发言用户ID:${e.UserId}
   当前群号(reviewGuid):${e.guid}
@@ -578,6 +577,8 @@ export const getChatConfig = async (
     botName,
     /** 系统提示词 */
     systemPrompt,
+    /** 系统预检索记忆：拼在用户消息末尾，避免变动打断 system 前缀缓存 */
+    memoryPrompt,
     /** 当前用户权限。拼在性格约束之后，避免人设把权限说明盖掉 */
     userPermissionPrompt,
     /** 真实名字。拼在性格约束和记忆之后，避免旧记忆改掉账号昵称 */
