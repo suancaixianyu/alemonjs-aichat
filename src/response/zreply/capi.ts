@@ -228,6 +228,21 @@ const takeTailMessagesWithinTokenBudget = (
   return redisClient.sanitizeChatMessages(kept);
 };
 
+const withMemoryPrompt = (message: any, memoryPrompt: string) => {
+  if (!memoryPrompt || !message) return message;
+  const content = message.content;
+  if (typeof content === "string") {
+    return { ...message, content: `${content}\n${memoryPrompt}` };
+  }
+  if (Array.isArray(content)) {
+    return {
+      ...message,
+      content: [...content, { type: "text", text: memoryPrompt }],
+    };
+  }
+  return message;
+};
+
 const stripRapiMetadata = (messages: any[]) =>
   messages.map((message) => {
     if (
@@ -591,7 +606,7 @@ export const CApiReply = async (
     let messages = redisClient.sanitizeChatMessages([
       systemMessage,
       ...cfg.historyMessages,
-      usermessage,
+      withMemoryPrompt(usermessage, cfg.memoryPrompt || ""),
     ]);
     messages = await prepareCapiMessagesForRequest(
       e.guid,

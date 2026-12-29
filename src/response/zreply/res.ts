@@ -139,7 +139,6 @@ ${userPermissionPrompt}
 技能列表:
 ${skills.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}
 ---
-${relevantMemoryContext ? `\n系统预检索记忆:\n${relevantMemoryContext}\n---\n` : ""}
 
 ## 关于回复格式:
 ### 用户发言
@@ -418,7 +417,20 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
         content: `${systemPrompt}\n性格约束:${config.systemPrompt}\n\n${userPermissionPrompt}`,
       },
       ...historyMessages,
-      { ...usermessage },
+      {
+        ...usermessage,
+        content: relevantMemoryContext
+          ? [
+              ...(Array.isArray(usermessage.content)
+                ? usermessage.content
+                : [{ type: "text", text: String(usermessage.content ?? "") }]),
+              {
+                type: "text",
+                text: `\n系统预检索记忆:\n${relevantMemoryContext}\n---\n`,
+              },
+            ]
+          : usermessage.content,
+      },
     ]);
 
     const [isTool, toolStatus] = await Promise.all([
