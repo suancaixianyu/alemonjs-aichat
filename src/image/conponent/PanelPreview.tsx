@@ -354,26 +354,26 @@ const AppStyle = () => (
 
     :root {
       color-scheme: light;
-      --bg: #eef3f8;
+      --bg: #f8f8f6;
       --surface: #ffffff;
-      --surface-soft: #f8fafc;
-      --border: #dbe3eb;
-      --text: #17202a;
-      --muted: #667485;
-      --strong: #0f172a;
-      --blue: #2563eb;
-      --green: #059669;
+      --surface-soft: #f6f5f2;
+      --border: #e9e7e2;
+      --text: #27231e;
+      --muted: #665e51;
+      --strong: #27231e;
+      --accent: #8e4b13;
+      --green: #2c7a4b;
       --amber: #b45309;
       --violet: #6d28d9;
-      --shadow: 0 14px 38px rgba(15, 23, 42, 0.08);
+      --shadow: 0 1px 2px rgba(39, 35, 30, 0.05);
     }
 
     body {
       margin: 0;
       min-height: 100vh;
-      font-family: Inter, "Microsoft YaHei", Arial, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
       color: var(--text);
-      background: linear-gradient(180deg, #f6f9fc 0%, var(--bg) 100%);
+      background: var(--bg);
     }
 
     button,
@@ -394,9 +394,9 @@ const AppStyle = () => (
     }
 
     button.primary {
-      border-color: var(--blue);
+      border-color: var(--accent);
       color: #ffffff;
-      background: var(--blue);
+      background: var(--accent);
     }
 
     button.subtle {
@@ -462,7 +462,7 @@ const AppStyle = () => (
       display: grid;
       place-items: center;
       color: #ffffff;
-      background: #111827;
+      background: var(--accent);
       font-weight: 800;
     }
 
@@ -501,8 +501,8 @@ const AppStyle = () => (
     }
 
     .nav-link.active {
-      color: #ffffff;
-      background: #111827;
+      color: var(--accent);
+      background: #f8ecde;
     }
 
     .stats {
@@ -536,7 +536,7 @@ const AppStyle = () => (
     }
 
     .tone-blue {
-      color: var(--blue);
+      color: var(--accent);
     }
 
     .tone-amber {
@@ -738,7 +738,7 @@ const AppStyle = () => (
     }
 
     .switch input:checked + .track {
-      background: var(--blue);
+      background: var(--accent);
     }
 
     .switch input:checked + .track::after {
@@ -855,11 +855,11 @@ const AppStyle = () => (
     }
 
     .source-note {
-      border: 1px solid #bfdbfe;
+      border: 1px solid #e9e7e2;
       border-radius: 8px;
       padding: 10px 12px;
-      color: #1e40af;
-      background: #eff6ff;
+      color: var(--accent);
+      background: #f8ecde;
       font-size: 13px;
       line-height: 1.6;
     }
@@ -930,7 +930,7 @@ const AppStyle = () => (
       border-radius: 8px;
       padding: 12px;
       color: #dbeafe;
-      background: #0f172a;
+      background: #27231e;
       line-height: 1.55;
       resize: vertical;
       font-family: "Cascadia Code", Consolas, monospace;
@@ -951,7 +951,7 @@ const AppStyle = () => (
       min-height: 100vh;
       border: 0;
       border-radius: 0;
-      background: #ffffff;
+      background: var(--surface);
       box-shadow: none;
       overflow: hidden;
     }
@@ -976,15 +976,15 @@ const AppStyle = () => (
       grid-template-columns: auto minmax(0, 1fr);
       height: 100vh;
       min-height: 0;
-      background: #ffffff;
+      background: var(--surface);
     }
 
     .chat-config-panel {
       width: 336px;
       min-height: 0;
       height: 100vh;
-      border-right: 1px solid #ececf1;
-      background: #f7f7f8;
+      border-right: 1px solid var(--border);
+      background: var(--bg);
       overflow: hidden;
       transition: width 0.18s ease;
     }
@@ -1005,8 +1005,8 @@ const AppStyle = () => (
       padding: 10px 14px;
       cursor: pointer;
       list-style: none;
-      color: #202123;
-      background: #f7f7f8;
+      color: var(--text);
+      background: var(--bg);
       user-select: none;
     }
 
@@ -1023,7 +1023,7 @@ const AppStyle = () => (
       width: 38px;
       height: 38px;
       border-radius: 999px;
-      background: #ffffff;
+      background: var(--surface);
       box-shadow: 0 1px 8px rgba(15, 23, 42, 0.05);
     }
 
@@ -1032,7 +1032,7 @@ const AppStyle = () => (
       width: 16px;
       height: 2px;
       border-radius: 999px;
-      background: #202123;
+      background: var(--accent);
     }
 
     .chat-menu-icon span + span {
@@ -1060,11 +1060,11 @@ const AppStyle = () => (
     .chat-config-summary-toggle {
       flex: 0 0 auto;
       margin-left: auto;
-      border: 1px solid #e5e5e5;
+      border: 1px solid var(--border);
       border-radius: 999px;
       padding: 4px 8px;
       color: var(--muted);
-      background: #ffffff;
+      background: var(--surface);
       font-size: 12px;
       font-weight: 800;
     }
@@ -1094,10 +1094,10 @@ const AppStyle = () => (
     .chat-config-block {
       display: grid;
       gap: 10px;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 12px;
-      background: #ffffff;
+      background: var(--surface);
     }
 
     .chat-config-block-title {
@@ -1115,8 +1115,8 @@ const AppStyle = () => (
     .chat-side-nav a {
       border-radius: 10px;
       padding: 9px 10px;
-      color: #5f6368;
-      background: #ffffff;
+      color: var(--muted);
+      background: var(--surface);
       text-align: center;
       text-decoration: none;
       font-size: 13px;
@@ -1124,8 +1124,8 @@ const AppStyle = () => (
     }
 
     .chat-side-nav a.active {
-      color: #202123;
-      background: #ededed;
+      color: var(--text);
+      background: var(--surface-soft);
     }
 
     .chat-info-grid {
@@ -1144,10 +1144,10 @@ const AppStyle = () => (
       display: grid;
       gap: 3px;
       min-width: 0;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 10px;
       padding: 8px;
-      background: #f9f9f9;
+      background: var(--bg);
     }
 
     .chat-info-item.full {
@@ -1206,11 +1206,11 @@ const AppStyle = () => (
       gap: 10px;
       width: 100%;
       height: auto;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 10px;
       padding: 8px 10px;
-      color: #6b7280;
-      background: #f9f9f9;
+      color: var(--muted);
+      background: var(--bg);
       font-size: 12px;
       font-weight: 780;
       text-align: left;
@@ -1221,13 +1221,13 @@ const AppStyle = () => (
       flex: 0 0 auto;
       border-radius: 999px;
       padding: 2px 7px;
-      color: #8e8ea0;
-      background: #ffffff;
+      color: var(--muted);
+      background: var(--surface);
       font-size: 12px;
     }
 
     .chat-switch-status.enabled {
-      color: #202123;
+      color: var(--text);
       border-color: #d7f2e8;
       background: #f0fbf7;
     }
@@ -1245,7 +1245,7 @@ const AppStyle = () => (
 
     .conversation {
       display: block;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 13px 14px;
       color: inherit;
@@ -1253,7 +1253,7 @@ const AppStyle = () => (
     }
 
     .conversation.active {
-      background: #f2f2f2;
+      background: var(--surface-soft);
       box-shadow: none;
     }
 
@@ -1276,10 +1276,10 @@ const AppStyle = () => (
     }
 
     .chat-directory-item {
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 12px;
       padding: 10px 12px;
-      background: #f9f9f9;
+      background: var(--bg);
     }
 
     .chat-main {
@@ -1287,7 +1287,7 @@ const AppStyle = () => (
       grid-template-rows: auto 1fr auto;
       min-width: 0;
       height: 100vh;
-      background: #ffffff;
+      background: var(--surface);
     }
 
     .chat-head {
@@ -1305,11 +1305,11 @@ const AppStyle = () => (
       gap: 8px;
       min-width: 0;
       max-width: min(420px, 48vw);
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 999px;
       padding: 9px 14px;
-      color: #202123;
-      background: #ffffff;
+      color: var(--text);
+      background: var(--surface);
       box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
       font-size: 16px;
       font-weight: 760;
@@ -1338,11 +1338,11 @@ const AppStyle = () => (
       justify-content: center;
       min-width: 44px;
       height: 42px;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 999px;
       padding: 0 13px;
-      color: #202123;
-      background: #ffffff;
+      color: var(--text);
+      background: var(--surface);
       text-decoration: none;
       font-size: 13px;
       font-weight: 760;
@@ -1357,7 +1357,7 @@ const AppStyle = () => (
       min-height: 0;
       overflow-y: auto;
       padding: 28px max(24px, calc((100% - 820px) / 2)) 18px;
-      background: #ffffff;
+      background: var(--surface);
     }
 
     .messages.empty {
@@ -1369,7 +1369,7 @@ const AppStyle = () => (
       display: grid;
       justify-items: center;
       gap: 10px;
-      color: #202123;
+      color: var(--text);
       text-align: center;
     }
 
@@ -1382,7 +1382,7 @@ const AppStyle = () => (
     }
 
     .chat-empty-meta {
-      color: #8e8ea0;
+      color: var(--muted);
       font-size: 13px;
       font-weight: 680;
     }
@@ -1393,7 +1393,7 @@ const AppStyle = () => (
       border: 0;
       border-radius: 0;
       padding: 0;
-      color: #202123;
+      color: var(--text);
       background: transparent;
       box-shadow: none;
     }
@@ -1404,8 +1404,8 @@ const AppStyle = () => (
       max-width: min(76%, 720px);
       border-radius: 24px;
       padding: 12px 16px;
-      color: #202123;
-      background: #f4f4f4;
+      color: var(--text);
+      background: var(--surface-soft);
     }
 
     .message.system {
@@ -1413,8 +1413,8 @@ const AppStyle = () => (
       width: min(92%, 720px);
       border-radius: 18px;
       padding: 11px 14px;
-      color: #6b7280;
-      background: #f7f7f8;
+      color: var(--muted);
+      background: var(--bg);
       box-shadow: none;
     }
 
@@ -1425,7 +1425,7 @@ const AppStyle = () => (
       margin-bottom: 5px;
       font-size: 12px;
       font-weight: 800;
-      color: #8e8ea0;
+      color: var(--muted);
     }
 
     .message-text {
@@ -1449,7 +1449,7 @@ const AppStyle = () => (
     .message-images img {
       width: min(180px, 100%);
       max-height: 180px;
-      border: 1px solid #ececf1;
+      border: 1px solid var(--border);
       border-radius: 12px;
       object-fit: cover;
     }
@@ -1457,7 +1457,7 @@ const AppStyle = () => (
     .composer {
       border: 0;
       padding: 12px max(20px, calc((100% - 820px) / 2)) 22px;
-      background: #ffffff;
+      background: var(--surface);
     }
 
     .composer-row {
@@ -1465,10 +1465,10 @@ const AppStyle = () => (
       grid-template-columns: 1fr auto;
       gap: 8px;
       align-items: center;
-      border: 1px solid #e5e5e5;
+      border: 1px solid var(--border);
       border-radius: 28px;
       padding: 8px 8px 8px 16px;
-      background: #ffffff;
+      background: var(--surface);
       box-shadow: 0 12px 36px rgba(15, 23, 42, 0.1);
     }
 
@@ -1505,7 +1505,7 @@ const AppStyle = () => (
       border-radius: 999px;
       padding: 0;
       color: #ffffff;
-      background: #000000;
+      background: var(--accent);
       font-size: 25px;
       font-weight: 800;
       line-height: 1;
@@ -1570,7 +1570,7 @@ const AppStyle = () => (
         border: 0;
         border-radius: 999px;
         padding: 0;
-        background: #f7f7f7;
+        background: var(--bg);
         box-shadow: none;
       }
 
@@ -1616,8 +1616,8 @@ const AppStyle = () => (
         width: min(86vw, 360px);
         max-height: none;
         padding: 78px 12px 16px;
-        border-right: 1px solid #ececf1;
-        background: #f7f7f8;
+        border-right: 1px solid var(--border);
+        background: var(--bg);
         box-shadow: 18px 0 40px rgba(15, 23, 42, 0.2);
       }
 
