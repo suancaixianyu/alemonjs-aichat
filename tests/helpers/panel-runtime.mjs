@@ -136,7 +136,7 @@ export async function startPanelTestRuntime({ parseBody = false } = {}) {
       mainPath: join(packageRoot, "lib", "index.js"),
       capabilities: { web: true, httpApi: true },
     });
-    setRuntimeAppKoaRouters(name, createPanelRouter({ hosted: true }));
+    setRuntimeAppKoaRouters(name, createPanelRouter());
   }
   const app = new Koa();
   // 模拟宿主代理剥掉外层路径，框架看不到浏览器实际使用的 /robot-proxy。
@@ -166,9 +166,6 @@ export async function startPanelTestRuntime({ parseBody = false } = {}) {
       ? frameworkRoutes(ctx, next)
       : next(),
   );
-  const standalone = createPanelRouter();
-  app.use(standalone.routes());
-  app.use(standalone.allowedMethods());
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   return {

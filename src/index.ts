@@ -13,7 +13,8 @@ export default defineChildren({
     return {
       middlewareRouter: middleware,
       responseRouter: commands,
-      koaRouter: createPanelRouter({ hosted: true }),
+      koaRouter: createPanelRouter(),
+      panelTitle: 'AI 聊天',
       expose: xianyuGameAgentExpose
     };
   },

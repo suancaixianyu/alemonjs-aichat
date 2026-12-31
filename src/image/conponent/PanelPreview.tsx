@@ -1,24 +1,11 @@
-import React, { useContext } from "react";
-import {
-  PanelBasePath,
-  PanelLink,
-  PanelForm,
-  PanelImage,
-} from "@src/panel/urls";
-import type { AIConfig } from "@src/types";
-import type { PanelChatMessage } from "@src/panel/chat";
-import type { PanelServerStatus } from "@src/panel/lifecycle";
-import {
-  panelGroupSwitchDefinitions,
-  DEEP_THOUGHT_EFFORTS,
-  type PanelGroupConfigDraft,
-} from "@src/panel/groupConfig";
+import React, { useContext } from 'react';
+import { PanelBasePath, PanelLink, PanelForm, PanelImage } from '@src/panel/urls';
+import type { AIConfig } from '@src/types';
+import type { PanelChatMessage } from '@src/panel/chat';
+import { panelGroupSwitchDefinitions, DEEP_THOUGHT_EFFORTS, type PanelGroupConfigDraft } from '@src/panel/groupConfig';
 
-type PanelPage = "config" | "chat";
-type AIConfigDraft = Pick<
-  AIConfig,
-  "provider" | "host" | "key" | "model" | "alias"
-> & {
+type PanelPage = 'config' | 'chat';
+type AIConfigDraft = Pick<AIConfig, 'provider' | 'host' | 'key' | 'model' | 'alias'> & {
   name: string;
   displayName: string;
 };
@@ -29,7 +16,6 @@ type PromptOption = {
 };
 
 type PanelPreviewProps = {
-  standaloneServer?: PanelServerStatus;
   page?: PanelPage;
   aiConfigs?: AIConfigDraft[];
   groupConfigs?: PanelGroupConfigDraft[];
@@ -75,14 +61,9 @@ features:
   affection: true
 `;
 
-const countEnabledGroupSwitches = (group: PanelGroupConfigDraft) =>
-  panelGroupSwitchDefinitions.filter((item) => group.switches[item.key]).length;
+const countEnabledGroupSwitches = (group: PanelGroupConfigDraft) => panelGroupSwitchDefinitions.filter(item => group.switches[item.key]).length;
 
-const createRedisPreview = (
-  items: AIConfigDraft[],
-  currentAI?: string,
-  redisError?: string,
-) => {
+const createRedisPreview = (items: AIConfigDraft[], currentAI?: string, redisError?: string) => {
   if (redisError) {
     return `# AI列表来自 Redis, 但当前读取失败
 # ${redisError}
@@ -95,12 +76,10 @@ ai:config:{guid} = 当前会话实际使用的 AIConfig
 
   const listPreview = items.length
     ? items
-        .map((item) => {
-          const storageKey = item.provider
-            ? `ai:model:${item.provider}:${encodeURIComponent(item.name)}`
-            : `ai:list:${item.name}`;
+        .map(item => {
+          const storageKey = item.provider ? `ai:model:${item.provider}:${encodeURIComponent(item.name)}` : `ai:list:${item.name}`;
           return `${storageKey} = {
-  "provider": "${item.provider || "legacy"}",
+  "provider": "${item.provider || 'legacy'}",
   "host": "${item.host}",
   "key": "${item.key}",
   "model": "${item.model}",
@@ -109,31 +88,25 @@ ai:config:{guid} = 当前会话实际使用的 AIConfig
   "systemPrompt": ""
 }`;
         })
-        .join("\n\n")
-    : "# 当前 Redis 中没有 AI 模型配置";
+        .join('\n\n')
+    : '# 当前 Redis 中没有 AI 模型配置';
 
   return `# AI列表来自 Redis, 不是配置文件
 keys ai:model:*
 
 ${listPreview}
 
-ai:currentAI:{guid} = "${currentAI || "按会话记录"}"
+ai:currentAI:{guid} = "${currentAI || '按会话记录'}"
 ai:config:{guid} = 当前会话实际使用的 AIConfig
 `;
 };
 
 const renderNav = (page: PanelPage) => (
-  <nav className="nav" aria-label="面板导航">
-    <PanelLink
-      className={`nav-link ${page === "config" ? "active" : ""}`}
-      href="/panel/config"
-    >
+  <nav className='nav' aria-label='面板导航'>
+    <PanelLink className={`nav-link ${page === 'config' ? 'active' : ''}`} href='/panel/config'>
       配置
     </PanelLink>
-    <PanelLink
-      className={`nav-link ${page === "chat" ? "active" : ""}`}
-      href="/panel/chat"
-    >
+    <PanelLink className={`nav-link ${page === 'chat' ? 'active' : ''}`} href='/panel/chat'>
       聊天
     </PanelLink>
   </nav>
@@ -154,7 +127,7 @@ const ChatConfigPanel = ({
   chatHref,
   idPrefix,
   className,
-  defaultOpen = false,
+  defaultOpen = false
 }: {
   aiConfigs: AIConfigDraft[];
   currentAI: string;
@@ -172,204 +145,126 @@ const ChatConfigPanel = ({
   className: string;
   defaultOpen?: boolean;
 }) => {
-  const currentAILabel = currentAI || "未选择";
+  const currentAILabel = currentAI || '未选择';
   const currentNicknameLabel = chatNickname || chatUserId;
   const groupOptions = [...new Set([...groupGuidOptions, chatGuid])];
 
   return (
     <details className={className} open={defaultOpen}>
-      <summary className="chat-config-summary">
-        <span className="chat-menu-icon" aria-hidden="true">
+      <summary className='chat-config-summary'>
+        <span className='chat-menu-icon' aria-hidden='true'>
           <span />
           <span />
         </span>
-        <span className="chat-config-summary-main">
-          <span className="chat-config-summary-title">聊天配置</span>
-          <span className="chat-config-summary-desc">{currentAILabel}</span>
+        <span className='chat-config-summary-main'>
+          <span className='chat-config-summary-title'>聊天配置</span>
+          <span className='chat-config-summary-desc'>{currentAILabel}</span>
         </span>
-        <span className="chat-config-summary-toggle" aria-hidden="true">
+        <span className='chat-config-summary-toggle' aria-hidden='true'>
           收起
         </span>
       </summary>
 
-      <div className="chat-config-body">
-        <nav className="chat-side-nav" aria-label="聊天面板导航">
-          <PanelLink className="active" href={chatHref}>
+      <div className='chat-config-body'>
+        <nav className='chat-side-nav' aria-label='聊天面板导航'>
+          <PanelLink className='active' href={chatHref}>
             聊天
           </PanelLink>
-          <PanelLink href="/panel/config">配置</PanelLink>
+          <PanelLink href='/panel/config'>配置</PanelLink>
         </nav>
 
-        <section className="chat-config-block">
-          <div className="chat-config-block-title">当前会话</div>
-          <PanelLink className="conversation active" href={chatHref}>
-            <div className="conversation-name">群号 {chatGuid}</div>
-            <div className="conversation-last">
+        <section className='chat-config-block'>
+          <div className='chat-config-block-title'>当前会话</div>
+          <PanelLink className='conversation active' href={chatHref}>
+            <div className='conversation-name'>群号 {chatGuid}</div>
+            <div className='conversation-last'>
               账号 {chatUserId} / 昵称 {currentNicknameLabel}
             </div>
           </PanelLink>
-          <PanelForm
-            action="/panel/chat"
-            className="chat-sidebar-form"
-            method="get"
-          >
-            <input type="hidden" name="guid" value={chatGuid} />
-            <div className="chat-info-grid">
-              <label className="chat-info-item">
+          <PanelForm action='/panel/chat' className='chat-sidebar-form' method='get'>
+            <input type='hidden' name='guid' value={chatGuid} />
+            <div className='chat-info-grid'>
+              <label className='chat-info-item'>
                 <span>设置账号</span>
-                <input
-                  name="userId"
-                  defaultValue={chatUserId}
-                  autoComplete="off"
-                />
+                <input name='userId' defaultValue={chatUserId} autoComplete='off' />
               </label>
-              <label className="chat-info-item">
+              <label className='chat-info-item'>
                 <span>设置昵称</span>
-                <input
-                  name="nickname"
-                  defaultValue={currentNicknameLabel}
-                  autoComplete="off"
-                />
+                <input name='nickname' defaultValue={currentNicknameLabel} autoComplete='off' />
               </label>
             </div>
-            <button className="subtle chat-inline-action" type="submit">
+            <button className='subtle chat-inline-action' type='submit'>
               应用
             </button>
           </PanelForm>
         </section>
 
-        <section className="chat-config-block">
-          <div className="chat-config-block-title">当前群配置</div>
+        <section className='chat-config-block'>
+          <div className='chat-config-block-title'>当前群配置</div>
           {currentGroupConfig ? (
             <>
-              <div className="chat-info-grid">
-                <PanelForm
-                  action="/panel/chat"
-                  className="chat-info-form"
-                  data-auto-submit="change"
-                  method="get"
-                >
-                  <input type="hidden" name="userId" value={chatUserId} />
-                  <input
-                    type="hidden"
-                    name="nickname"
-                    value={currentNicknameLabel}
-                  />
-                  <label className="chat-info-item">
+              <div className='chat-info-grid'>
+                <PanelForm action='/panel/chat' className='chat-info-form' data-auto-submit='change' method='get'>
+                  <input type='hidden' name='userId' value={chatUserId} />
+                  <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                  <label className='chat-info-item'>
                     <span>群号</span>
-                    <select name="guid" defaultValue={currentGroupConfig.guid}>
-                      {groupOptions.map((item) => (
-                        <option
-                          key={`${idPrefix}-group-guid-${item}`}
-                          value={item}
-                        >
+                    <select name='guid' defaultValue={currentGroupConfig.guid}>
+                      {groupOptions.map(item => (
+                        <option key={`${idPrefix}-group-guid-${item}`} value={item}>
                           {item}
                         </option>
                       ))}
                     </select>
                   </label>
                 </PanelForm>
-                <PanelForm
-                  action="/panel/action/chat/use-ai"
-                  className="chat-info-form"
-                  data-auto-submit="change"
-                  method="post"
-                >
-                  <input type="hidden" name="guid" value={chatGuid} />
-                  <input type="hidden" name="userId" value={chatUserId} />
-                  <input
-                    type="hidden"
-                    name="nickname"
-                    value={currentNicknameLabel}
-                  />
-                  <label className="chat-info-item">
+                <PanelForm action='/panel/action/chat/use-ai' className='chat-info-form' data-auto-submit='change' method='post'>
+                  <input type='hidden' name='guid' value={chatGuid} />
+                  <input type='hidden' name='userId' value={chatUserId} />
+                  <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                  <label className='chat-info-item'>
                     <span>当前AI</span>
-                    <select
-                      name="name"
-                      defaultValue={currentGroupConfig.currentAI}
-                    >
+                    <select name='name' defaultValue={currentGroupConfig.currentAI}>
                       {aiConfigs.length ? (
-                        aiConfigs.map((item) => (
-                          <option
-                            key={`${idPrefix}-group-ai-${item.name}`}
-                            value={item.name}
-                          >
+                        aiConfigs.map(item => (
+                          <option key={`${idPrefix}-group-ai-${item.name}`} value={item.name}>
                             {item.displayName}
                           </option>
                         ))
                       ) : (
-                        <option value="">暂无AI配置</option>
+                        <option value=''>暂无AI配置</option>
                       )}
                     </select>
                   </label>
                 </PanelForm>
-                <PanelForm
-                  action="/panel/action/chat/switch-model"
-                  className="chat-info-form"
-                  data-auto-submit="blur"
-                  method="post"
-                >
-                  <input type="hidden" name="guid" value={chatGuid} />
-                  <input type="hidden" name="userId" value={chatUserId} />
-                  <input
-                    type="hidden"
-                    name="nickname"
-                    value={currentNicknameLabel}
-                  />
-                  <label className="chat-info-item full">
+                <PanelForm action='/panel/action/chat/switch-model' className='chat-info-form' data-auto-submit='blur' method='post'>
+                  <input type='hidden' name='guid' value={chatGuid} />
+                  <input type='hidden' name='userId' value={chatUserId} />
+                  <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                  <label className='chat-info-item full'>
                     <span>当前模型</span>
-                    <input
-                      name="model"
-                      defaultValue={currentGroupConfig.model || chatModel}
-                      autoComplete="off"
-                    />
+                    <input name='model' defaultValue={currentGroupConfig.model || chatModel} autoComplete='off' />
                   </label>
                 </PanelForm>
-                <PanelForm
-                  action="/panel/action/chat/switch-context-limit"
-                  className="chat-info-form"
-                  data-auto-submit="blur"
-                  method="post"
-                >
-                  <input type="hidden" name="guid" value={chatGuid} />
-                  <input type="hidden" name="userId" value={chatUserId} />
-                  <input
-                    type="hidden"
-                    name="nickname"
-                    value={currentNicknameLabel}
-                  />
-                  <label className="chat-info-item full">
+                <PanelForm action='/panel/action/chat/switch-context-limit' className='chat-info-form' data-auto-submit='blur' method='post'>
+                  <input type='hidden' name='guid' value={chatGuid} />
+                  <input type='hidden' name='userId' value={chatUserId} />
+                  <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                  <label className='chat-info-item full'>
                     <span>CAPI上下文长度</span>
-                    <input
-                      name="capiContextLimit"
-                      type="number"
-                      inputMode="numeric"
-                      defaultValue={String(currentGroupConfig.capiContextLimit)}
-                    />
+                    <input name='capiContextLimit' type='number' inputMode='numeric' defaultValue={String(currentGroupConfig.capiContextLimit)} />
                   </label>
                 </PanelForm>
-                <PanelForm
-                  action="/panel/action/chat/switch-prompt"
-                  className="chat-info-form"
-                  data-auto-submit="change"
-                  method="post"
-                >
-                  <input type="hidden" name="guid" value={chatGuid} />
-                  <input type="hidden" name="userId" value={chatUserId} />
-                  <input
-                    type="hidden"
-                    name="nickname"
-                    value={currentNicknameLabel}
-                  />
-                  <label className="chat-info-item full">
+                <PanelForm action='/panel/action/chat/switch-prompt' className='chat-info-form' data-auto-submit='change' method='post'>
+                  <input type='hidden' name='guid' value={chatGuid} />
+                  <input type='hidden' name='userId' value={chatUserId} />
+                  <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                  <label className='chat-info-item full'>
                     <span>提示词</span>
-                    <select name="prompt" defaultValue={currentPrompt}>
-                      <option value="">默认提示词</option>
-                      {promptOptions.map((item) => (
-                        <option
-                          key={`${idPrefix}-group-prompt-${item.name}`}
-                          value={item.name}
-                        >
+                    <select name='prompt' defaultValue={currentPrompt}>
+                      <option value=''>默认提示词</option>
+                      {promptOptions.map(item => (
+                        <option key={`${idPrefix}-group-prompt-${item.name}`} value={item.name}>
                           {item.name}
                         </option>
                       ))}
@@ -377,134 +272,73 @@ const ChatConfigPanel = ({
                   </label>
                 </PanelForm>
               </div>
-              <div className="chat-switch-status-list">
-                {panelGroupSwitchDefinitions.map((item) => {
+              <div className='chat-switch-status-list'>
+                {panelGroupSwitchDefinitions.map(item => {
                   const enabled = currentGroupConfig.switches[item.key];
                   return (
-                    <PanelForm
-                      action="/panel/action/update-group-config"
-                      key={`${idPrefix}-group-switch-${item.key}`}
-                      method="post"
-                    >
-                      <input type="hidden" name="source" value="chat" />
-                      <input type="hidden" name="guid" value={chatGuid} />
-                      <input type="hidden" name="userId" value={chatUserId} />
-                      <input
-                        type="hidden"
-                        name="nickname"
-                        value={currentNicknameLabel}
-                      />
-                      <input
-                        type="hidden"
-                        name="currentAI"
-                        value={currentGroupConfig.currentAI}
-                      />
-                      <input
-                        type="hidden"
-                        name="capiContextLimit"
-                        value={String(currentGroupConfig.capiContextLimit)}
-                      />
-                      <input
-                        type="hidden"
-                        name="deepThoughtEffort"
-                        value={currentGroupConfig.deepThoughtEffort}
-                      />
-                      {panelGroupSwitchDefinitions.map((stateItem) => {
-                        const nextEnabled =
-                          stateItem.key === item.key
-                            ? !enabled
-                            : currentGroupConfig.switches[stateItem.key];
-                        return nextEnabled ? (
-                          <input
-                            key={`${idPrefix}-${item.key}-${stateItem.key}`}
-                            type="hidden"
-                            name={stateItem.key}
-                            value="1"
-                          />
-                        ) : null;
+                    <PanelForm action='/panel/action/update-group-config' key={`${idPrefix}-group-switch-${item.key}`} method='post'>
+                      <input type='hidden' name='source' value='chat' />
+                      <input type='hidden' name='guid' value={chatGuid} />
+                      <input type='hidden' name='userId' value={chatUserId} />
+                      <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                      <input type='hidden' name='currentAI' value={currentGroupConfig.currentAI} />
+                      <input type='hidden' name='capiContextLimit' value={String(currentGroupConfig.capiContextLimit)} />
+                      <input type='hidden' name='deepThoughtEffort' value={currentGroupConfig.deepThoughtEffort} />
+                      {panelGroupSwitchDefinitions.map(stateItem => {
+                        const nextEnabled = stateItem.key === item.key ? !enabled : currentGroupConfig.switches[stateItem.key];
+                        return nextEnabled ? <input key={`${idPrefix}-${item.key}-${stateItem.key}`} type='hidden' name={stateItem.key} value='1' /> : null;
                       })}
-                      <button
-                        className={`chat-switch-status ${enabled ? "enabled" : ""}`}
-                        type="submit"
-                      >
+                      <button className={`chat-switch-status ${enabled ? 'enabled' : ''}`} type='submit'>
                         <span>{item.label}</span>
-                        <strong>{enabled ? "开" : "关"}</strong>
+                        <strong>{enabled ? '开' : '关'}</strong>
                       </button>
                     </PanelForm>
                   );
                 })}
               </div>
-              <PanelForm
-                action="/panel/action/update-group-config"
-                method="post"
-              >
-                <input type="hidden" name="source" value="chat" />
-                <input type="hidden" name="guid" value={chatGuid} />
-                <input type="hidden" name="userId" value={chatUserId} />
-                <input
-                  type="hidden"
-                  name="nickname"
-                  value={currentNicknameLabel}
-                />
-                <input
-                  type="hidden"
-                  name="currentAI"
-                  value={currentGroupConfig.currentAI}
-                />
-                <input
-                  type="hidden"
-                  name="capiContextLimit"
-                  value={String(currentGroupConfig.capiContextLimit)}
-                />
-                {panelGroupSwitchDefinitions.map((stateItem) =>
-                  currentGroupConfig.switches[stateItem.key] ? (
-                    <input
-                      key={`chat-deep-${stateItem.key}`}
-                      type="hidden"
-                      name={stateItem.key}
-                      value="1"
-                    />
-                  ) : null,
+              <PanelForm action='/panel/action/update-group-config' method='post'>
+                <input type='hidden' name='source' value='chat' />
+                <input type='hidden' name='guid' value={chatGuid} />
+                <input type='hidden' name='userId' value={chatUserId} />
+                <input type='hidden' name='nickname' value={currentNicknameLabel} />
+                <input type='hidden' name='currentAI' value={currentGroupConfig.currentAI} />
+                <input type='hidden' name='capiContextLimit' value={String(currentGroupConfig.capiContextLimit)} />
+                {panelGroupSwitchDefinitions.map(stateItem =>
+                  currentGroupConfig.switches[stateItem.key] ? <input key={`chat-deep-${stateItem.key}`} type='hidden' name={stateItem.key} value='1' /> : null
                 )}
-                <div className="chat-switch-status enabled" style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <div className='chat-switch-status enabled' style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                   <span>深度思考</span>
-                  <select
-                    name="deepThoughtEffort"
-                    defaultValue={currentGroupConfig.deepThoughtEffort}
-                  >
-                    {DEEP_THOUGHT_EFFORTS.map((level) => (
+                  <select name='deepThoughtEffort' defaultValue={currentGroupConfig.deepThoughtEffort}>
+                    {DEEP_THOUGHT_EFFORTS.map(level => (
                       <option key={level} value={level}>
-                        {level === "none" ? "关闭 (none)" : level}
+                        {level === 'none' ? '关闭 (none)' : level}
                       </option>
                     ))}
                   </select>
-                  <button className="primary" type="submit">
+                  <button className='primary' type='submit'>
                     应用
                   </button>
                 </div>
               </PanelForm>
             </>
           ) : (
-            <div className="empty-state">当前 guid 暂无群配置。</div>
+            <div className='empty-state'>当前 guid 暂无群配置。</div>
           )}
         </section>
 
-        <section className="chat-config-block">
-          <div className="chat-config-block-title">工作区目录</div>
+        <section className='chat-config-block'>
+          <div className='chat-config-block-title'>工作区目录</div>
           {workspaceNames.length ? (
-            <div className="chat-directory-list">
-              {workspaceNames.map((item) => (
-                <div
-                  className="chat-directory-item"
-                  key={`${idPrefix}-workspace-${item}`}
-                >
-                  <div className="conversation-name">{item}</div>
-                  <div className="conversation-last">public/{item}</div>
+            <div className='chat-directory-list'>
+              {workspaceNames.map(item => (
+                <div className='chat-directory-item' key={`${idPrefix}-workspace-${item}`}>
+                  <div className='conversation-name'>{item}</div>
+                  <div className='conversation-last'>public/{item}</div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="empty-state">当前还没有创建过工作区目录。</div>
+            <div className='empty-state'>当前还没有创建过工作区目录。</div>
           )}
         </section>
       </div>
@@ -1883,326 +1717,188 @@ const AppStyle = () => (
   `}</style>
 );
 
-const PanelServerControls = ({ state }: { state: PanelServerStatus }) => (
-  <section className="panel" aria-label="独立网页服务">
-    <div className="panel-head">
-      <div className="panel-title">独立网页</div>
-      <span className={state.running ? "tone-green" : "summary-meta"}>
-        {state.running ? `运行中 · 端口 ${state.port}` : "未开启"}
-      </span>
-    </div>
-    <div className="section">
-      <div className="source-note">
-        按需开启原有独立网页。关闭后仍可使用 AlemonX
-        页面，重启机器人后需重新开启。
-      </div>
-      <PanelForm
-        action={
-          state.running
-            ? "/panel/action/server/stop"
-            : "/panel/action/server/start"
-        }
-        method="post"
-        className="panel-action-form"
-      >
-        <div className="field">
-          <label htmlFor="standalone-port">独立网页端口</label>
-          <input
-            id="standalone-port"
-            name="port"
-            type="number"
-            min="1"
-            max="65535"
-            step="1"
-            defaultValue={state.port}
-            required
-            disabled={state.running}
-          />
-        </div>
-        <div className="group-add-actions">
-          <div className="group-add-toggle">
-            {state.running
-              ? "更换端口时，请先关闭再重新开启。"
-              : "仅设置独立网页端口，不影响 AlemonX 端口。"}
-          </div>
-          <button
-            className={state.running ? "danger" : "primary"}
-            type="submit"
-          >
-            {state.running ? "关闭独立网页" : "开启独立网页"}
-          </button>
-        </div>
-      </PanelForm>
-    </div>
-  </section>
-);
-
 const ConfigPage = ({
   aiConfigs = [],
   groupConfigs = [],
-  currentAI = "",
-  currentGuid = "global",
-  redisError = "",
-  panelStatus = "",
-  panelMessage = "",
+  currentAI = '',
+  currentGuid = 'global',
+  redisError = '',
+  panelStatus = '',
+  panelMessage = '',
   restoreGroupListOpen = true,
   restoreOpenGroups = [],
   restoreAiListOpen = false,
-  restoreOpenRows = [],
+  restoreOpenRows = []
 }: Required<
   Pick<
     PanelPreviewProps,
-    | "aiConfigs"
-    | "groupConfigs"
-    | "currentAI"
-    | "currentGuid"
-    | "redisError"
-    | "panelStatus"
-    | "panelMessage"
-    | "restoreGroupListOpen"
-    | "restoreOpenGroups"
-    | "restoreAiListOpen"
-    | "restoreOpenRows"
+    | 'aiConfigs'
+    | 'groupConfigs'
+    | 'currentAI'
+    | 'currentGuid'
+    | 'redisError'
+    | 'panelStatus'
+    | 'panelMessage'
+    | 'restoreGroupListOpen'
+    | 'restoreOpenGroups'
+    | 'restoreAiListOpen'
+    | 'restoreOpenRows'
   >
 >) => {
-  const selectedAI = currentAI || aiConfigs[0]?.name || "";
-  const selectedModel =
-    aiConfigs.find((item) => item.name === selectedAI)?.model ||
-    aiConfigs[0]?.model ||
-    "";
+  const selectedAI = currentAI || aiConfigs[0]?.name || '';
+  const selectedModel = aiConfigs.find(item => item.name === selectedAI)?.model || aiConfigs[0]?.model || '';
   const runtimeStats = [
-    { label: "服务状态", value: "在线", tone: "green" },
+    { label: '服务状态', value: '在线', tone: 'green' },
     {
-      label: "群配置",
+      label: '群配置',
       value: `${groupConfigs.length} 个guid`,
-      tone: "blue",
+      tone: 'blue'
     },
-    { label: "AI列表", value: `${aiConfigs.length} 个`, tone: "amber" },
+    { label: 'AI列表', value: `${aiConfigs.length} 个`, tone: 'amber' },
     {
-      label: "当前预览",
-      value: currentGuid || "global",
-      tone: "violet",
-    },
+      label: '当前预览',
+      value: currentGuid || 'global',
+      tone: 'violet'
+    }
   ];
 
   return (
     <>
-      <div className="stats">
-        {runtimeStats.map((item) => (
-          <div className="stat" key={item.label}>
-            <div className="stat-label">{item.label}</div>
+      <div className='stats'>
+        {runtimeStats.map(item => (
+          <div className='stat' key={item.label}>
+            <div className='stat-label'>{item.label}</div>
             <div className={`stat-value tone-${item.tone}`}>{item.value}</div>
           </div>
         ))}
       </div>
 
-      <section className="panel">
-        <div className="panel-head">
-          <div className="panel-title">配置管理</div>
-          <div className="toolbar">
-            <button className="subtle">重载</button>
-            <button className="subtle">校验</button>
-            <button className="primary">保存</button>
+      <section className='panel'>
+        <div className='panel-head'>
+          <div className='panel-title'>配置管理</div>
+          <div className='toolbar'>
+            <button className='subtle'>重载</button>
+            <button className='subtle'>校验</button>
+            <button className='primary'>保存</button>
           </div>
         </div>
-        {panelMessage ? (
-          <div
-            className={`notice ${panelStatus === "error" ? "error" : "success"}`}
-          >
-            {panelMessage}
-          </div>
-        ) : null}
-        <div className="config-layout">
-          <div className="section">
-            <details
-              className="group-manager"
-              open={restoreGroupListOpen || groupConfigs.length <= 3}
-            >
-              <summary className="group-manager-summary">
-                <div className="summary-title">
-                  <span className="summary-main">群配置</span>
-                  <span className="summary-meta">
-                    Redis 群配置视图，共 {groupConfigs.length} 个 guid
-                  </span>
+        {panelMessage ? <div className={`notice ${panelStatus === 'error' ? 'error' : 'success'}`}>{panelMessage}</div> : null}
+        <div className='config-layout'>
+          <div className='section'>
+            <details className='group-manager' open={restoreGroupListOpen || groupConfigs.length <= 3}>
+              <summary className='group-manager-summary'>
+                <div className='summary-title'>
+                  <span className='summary-main'>群配置</span>
+                  <span className='summary-meta'>Redis 群配置视图，共 {groupConfigs.length} 个 guid</span>
                 </div>
-                <span className="summary-caret" aria-hidden="true">
+                <span className='summary-caret' aria-hidden='true'>
                   ›
                 </span>
               </summary>
-              <div className="source-note">
-                先按 <strong>guid</strong>{" "}
-                查看群配置。展开后修改当前AI、上下文长度和各个开关，
-                保存时写回这个 guid 对应的 Redis 配置。
+              <div className='source-note'>
+                先按 <strong>guid</strong> 查看群配置。展开后修改当前AI、上下文长度和各个开关， 保存时写回这个 guid 对应的 Redis 配置。
               </div>
-              <PanelForm
-                action="/panel/action/add-group-config"
-                className="panel-action-form group-add-card"
-                method="post"
-              >
-                <div className="group-fields">
-                  <div className="field">
-                    <label htmlFor="new-group-guid">新增群号 guid</label>
-                    <input
-                      id="new-group-guid"
-                      name="guid"
-                      placeholder="例如 123456789"
-                    />
+              <PanelForm action='/panel/action/add-group-config' className='panel-action-form group-add-card' method='post'>
+                <div className='group-fields'>
+                  <div className='field'>
+                    <label htmlFor='new-group-guid'>新增群号 guid</label>
+                    <input id='new-group-guid' name='guid' placeholder='例如 123456789' />
                   </div>
-                  <div className="field">
-                    <label htmlFor="new-group-ai">默认AI</label>
-                    <select id="new-group-ai" name="currentAI" defaultValue="">
-                      <option value="">先不指定</option>
-                      {aiConfigs.map((item) => (
-                        <option
-                          key={`new-group-${item.name}`}
-                          value={item.name}
-                        >
+                  <div className='field'>
+                    <label htmlFor='new-group-ai'>默认AI</label>
+                    <select id='new-group-ai' name='currentAI' defaultValue=''>
+                      <option value=''>先不指定</option>
+                      {aiConfigs.map(item => (
+                        <option key={`new-group-${item.name}`} value={item.name}>
                           {item.displayName}
                         </option>
                       ))}
                     </select>
                   </div>
-                  <div className="field">
-                    <label htmlFor="new-group-chat-switch">聊天总开关</label>
-                    <select
-                      id="new-group-chat-switch"
-                      name="chatSwitch"
-                      defaultValue="0"
-                    >
-                      <option value="0">先关闭</option>
-                      <option value="1">创建时开启</option>
+                  <div className='field'>
+                    <label htmlFor='new-group-chat-switch'>聊天总开关</label>
+                    <select id='new-group-chat-switch' name='chatSwitch' defaultValue='0'>
+                      <option value='0'>先关闭</option>
+                      <option value='1'>创建时开启</option>
                     </select>
                   </div>
                 </div>
-                <div className="group-add-actions">
-                  <div className="group-add-toggle">
-                    创建后会自动出现在下面的群配置列表里。
-                  </div>
-                  <button className="primary" type="submit">
+                <div className='group-add-actions'>
+                  <div className='group-add-toggle'>创建后会自动出现在下面的群配置列表里。</div>
+                  <button className='primary' type='submit'>
                     添加群
                   </button>
                 </div>
               </PanelForm>
-              <div className="group-list">
+              <div className='group-list'>
                 {groupConfigs.length ? (
-                  groupConfigs.map((group) => (
-                    <details
-                      className="group-row"
-                      data-guid={group.guid}
-                      key={group.guid}
-                      open={restoreOpenGroups.includes(group.guid)}
-                    >
-                      <summary className="group-summary">
-                        <div className="summary-title">
-                          <span className="summary-main">
-                            群号 {group.guid}
-                          </span>
-                          <span className="summary-meta">
-                            {group.currentAI || "未切换AI"} /{" "}
-                            {group.model || "未设置模型"} / 已开
+                  groupConfigs.map(group => (
+                    <details className='group-row' data-guid={group.guid} key={group.guid} open={restoreOpenGroups.includes(group.guid)}>
+                      <summary className='group-summary'>
+                        <div className='summary-title'>
+                          <span className='summary-main'>群号 {group.guid}</span>
+                          <span className='summary-meta'>
+                            {group.currentAI || '未切换AI'} / {group.model || '未设置模型'} / 已开
                             {countEnabledGroupSwitches(group)} 项
                           </span>
                         </div>
-                        <span className="summary-caret" aria-hidden="true">
+                        <span className='summary-caret' aria-hidden='true'>
                           ›
                         </span>
                       </summary>
-                      <div className="group-body">
-                        <PanelForm
-                          action="/panel/action/update-group-config"
-                          className="panel-action-form"
-                          method="post"
-                        >
-                          <input type="hidden" name="guid" value={group.guid} />
-                          <div className="group-fields">
-                            <div className="field">
-                              <label htmlFor={`group-ai-${group.guid}`}>
-                                当前AI
-                              </label>
-                              <select
-                                id={`group-ai-${group.guid}`}
-                                name="currentAI"
-                                defaultValue={group.currentAI}
-                              >
-                                <option value="">保持当前</option>
-                                {aiConfigs.map((item) => (
-                                  <option
-                                    key={`${group.guid}-${item.name}`}
-                                    value={item.name}
-                                  >
+                      <div className='group-body'>
+                        <PanelForm action='/panel/action/update-group-config' className='panel-action-form' method='post'>
+                          <input type='hidden' name='guid' value={group.guid} />
+                          <div className='group-fields'>
+                            <div className='field'>
+                              <label htmlFor={`group-ai-${group.guid}`}>当前AI</label>
+                              <select id={`group-ai-${group.guid}`} name='currentAI' defaultValue={group.currentAI}>
+                                <option value=''>保持当前</option>
+                                {aiConfigs.map(item => (
+                                  <option key={`${group.guid}-${item.name}`} value={item.name}>
                                     {item.displayName}
                                   </option>
                                 ))}
                               </select>
                             </div>
-                            <div className="field">
-                              <label htmlFor={`group-model-${group.guid}`}>
-                                当前模型
-                              </label>
-                              <input
-                                id={`group-model-${group.guid}`}
-                                value={group.model || "未设置"}
-                                readOnly
-                              />
+                            <div className='field'>
+                              <label htmlFor={`group-model-${group.guid}`}>当前模型</label>
+                              <input id={`group-model-${group.guid}`} value={group.model || '未设置'} readOnly />
                             </div>
-                            <div className="field">
-                              <label htmlFor={`group-context-${group.guid}`}>
-                                CAPI上下文长度
-                              </label>
-                              <input
-                                id={`group-context-${group.guid}`}
-                                name="capiContextLimit"
-                                defaultValue={String(group.capiContextLimit)}
-                              />
+                            <div className='field'>
+                              <label htmlFor={`group-context-${group.guid}`}>CAPI上下文长度</label>
+                              <input id={`group-context-${group.guid}`} name='capiContextLimit' defaultValue={String(group.capiContextLimit)} />
                             </div>
                           </div>
 
-                          <div className="field" style={{ marginBottom: "12px" }}>
-                            <label htmlFor={`group-deep-${group.guid}`}>
-                              深度思考
-                            </label>
-                            <select
-                              id={`group-deep-${group.guid}`}
-                              name="deepThoughtEffort"
-                              defaultValue={group.deepThoughtEffort}
-                            >
-                              {DEEP_THOUGHT_EFFORTS.map((level) => (
+                          <div className='field' style={{ marginBottom: '12px' }}>
+                            <label htmlFor={`group-deep-${group.guid}`}>深度思考</label>
+                            <select id={`group-deep-${group.guid}`} name='deepThoughtEffort' defaultValue={group.deepThoughtEffort}>
+                              {DEEP_THOUGHT_EFFORTS.map(level => (
                                 <option key={level} value={level}>
-                                  {level === "none" ? "关闭 (none)" : level}
+                                  {level === 'none' ? '关闭 (none)' : level}
                                 </option>
                               ))}
                             </select>
                           </div>
 
-                          <div className="switch-list">
-                            {panelGroupSwitchDefinitions.map((item) => (
-                              <div
-                                className="switch-row"
-                                key={`${group.guid}-${item.key}`}
-                              >
+                          <div className='switch-list'>
+                            {panelGroupSwitchDefinitions.map(item => (
+                              <div className='switch-row' key={`${group.guid}-${item.key}`}>
                                 <div>
-                                  <div className="switch-label">
-                                    {item.label}
-                                  </div>
-                                  <div className="switch-desc">{item.desc}</div>
+                                  <div className='switch-label'>{item.label}</div>
+                                  <div className='switch-desc'>{item.desc}</div>
                                 </div>
-                                <label
-                                  className="switch"
-                                  aria-label={`${group.guid}-${item.label}`}
-                                >
-                                  <input
-                                    defaultChecked={group.switches[item.key]}
-                                    name={item.key}
-                                    type="checkbox"
-                                  />
-                                  <span className="track"></span>
+                                <label className='switch' aria-label={`${group.guid}-${item.label}`}>
+                                  <input defaultChecked={group.switches[item.key]} name={item.key} type='checkbox' />
+                                  <span className='track'></span>
                                 </label>
                               </div>
                             ))}
                           </div>
 
-                          <div className="group-form-actions">
-                            <button className="primary" type="submit">
+                          <div className='group-form-actions'>
+                            <button className='primary' type='submit'>
                               保存本群配置
                             </button>
                           </div>
@@ -2211,202 +1907,127 @@ const ConfigPage = ({
                     </details>
                   ))
                 ) : (
-                  <div className="empty-state">
-                    还没有发现任何 guid 配置。等群聊里产生 AI
-                    配置或开关数据后，这里就会列出来。
-                  </div>
+                  <div className='empty-state'>还没有发现任何 guid 配置。等群聊里产生 AI 配置或开关数据后，这里就会列出来。</div>
                 )}
               </div>
             </details>
           </div>
 
-          <div className="section">
-            <h2 className="section-title">当前预览</h2>
-            <div className="field-grid">
-              <div className="field">
-                <label htmlFor="current-ai">当前AI</label>
-                <select id="current-ai" defaultValue={selectedAI}>
+          <div className='section'>
+            <h2 className='section-title'>当前预览</h2>
+            <div className='field-grid'>
+              <div className='field'>
+                <label htmlFor='current-ai'>当前AI</label>
+                <select id='current-ai' defaultValue={selectedAI}>
                   {aiConfigs.length ? (
-                    aiConfigs.map((item) => (
+                    aiConfigs.map(item => (
                       <option key={item.name} value={item.name}>
                         {item.displayName}
                       </option>
                     ))
                   ) : (
-                    <option value="">暂无Redis AI配置</option>
+                    <option value=''>暂无Redis AI配置</option>
                   )}
                 </select>
               </div>
-              <div className="field">
-                <label htmlFor="model">模型</label>
-                <input id="model" defaultValue={selectedModel} />
+              <div className='field'>
+                <label htmlFor='model'>模型</label>
+                <input id='model' defaultValue={selectedModel} />
               </div>
-              <div className="field">
-                <label htmlFor="context">上下文长度</label>
-                <input id="context" defaultValue="512k" />
+              <div className='field'>
+                <label htmlFor='context'>上下文长度</label>
+                <input id='context' defaultValue='512k' />
               </div>
-              <div className="field">
-                <label htmlFor="master">管理员</label>
-                <input id="master" defaultValue="3501869534" />
+              <div className='field'>
+                <label htmlFor='master'>管理员</label>
+                <input id='master' defaultValue='3501869534' />
               </div>
             </div>
 
-            <details
-              className="ai-manager"
-              open={restoreAiListOpen || aiConfigs.length <= 3}
-            >
-              <summary className="ai-manager-summary">
-                <div className="summary-title">
-                  <span className="summary-main">AI列表</span>
-                  <span className="summary-meta">
-                    Redis ai:model:*，共 {aiConfigs.length} 个配置
-                  </span>
+            <details className='ai-manager' open={restoreAiListOpen || aiConfigs.length <= 3}>
+              <summary className='ai-manager-summary'>
+                <div className='summary-title'>
+                  <span className='summary-main'>AI列表</span>
+                  <span className='summary-meta'>Redis ai:model:*，共 {aiConfigs.length} 个配置</span>
                 </div>
-                <span className="summary-caret" aria-hidden="true">
+                <span className='summary-caret' aria-hidden='true'>
                   ›
                 </span>
               </summary>
-              <div className="source-note">
+              <div className='source-note'>
                 数据来源：Redis 的 <strong>ai:model:*</strong>。旧版
-                <strong> ai:list:*</strong> 会自动归类为 other
-                并迁移；添加后写入带厂商 ID 的模型键，切换当前会话时写入
+                <strong> ai:list:*</strong> 会自动归类为 other 并迁移；添加后写入带厂商 ID 的模型键，切换当前会话时写入
                 <strong> ai:currentAI:&lt;guid&gt;</strong> 并同步
                 <strong> ai:config:&lt;guid&gt;</strong>。当前操作目标：
                 <strong> {currentGuid}</strong>。
               </div>
-              {redisError ? (
-                <div className="error-note">Redis读取失败：{redisError}</div>
-              ) : null}
-              <div className="ai-manager-actions">
-                <button className="subtle">添加AI</button>
+              {redisError ? <div className='error-note'>Redis读取失败：{redisError}</div> : null}
+              <div className='ai-manager-actions'>
+                <button className='subtle'>添加AI</button>
               </div>
-              <div className="ai-list">
+              <div className='ai-list'>
                 {aiConfigs.length ? (
-                  aiConfigs.map((item) => (
-                    <details
-                      className="ai-row"
-                      data-ai-name={item.name}
-                      key={item.name}
-                      open={restoreOpenRows.includes(item.name)}
-                    >
-                      <summary className="ai-row-summary">
-                        <div className="summary-title">
-                          <span className="summary-main">
-                            {item.displayName}
-                          </span>
-                          <span className="summary-meta">
-                            {item.model || "未设置模型"} /{" "}
-                            {item.host || "未设置host"}
+                  aiConfigs.map(item => (
+                    <details className='ai-row' data-ai-name={item.name} key={item.name} open={restoreOpenRows.includes(item.name)}>
+                      <summary className='ai-row-summary'>
+                        <div className='summary-title'>
+                          <span className='summary-main'>{item.displayName}</span>
+                          <span className='summary-meta'>
+                            {item.model || '未设置模型'} / {item.host || '未设置host'}
                           </span>
                         </div>
-                        <span className="summary-caret" aria-hidden="true">
+                        <span className='summary-caret' aria-hidden='true'>
                           ›
                         </span>
                       </summary>
-                      <div className="ai-row-body">
-                        <div className="ai-row-actions">
-                          <PanelForm
-                            action="/panel/action/use-ai"
-                            className="panel-action-form"
-                            method="post"
-                          >
-                            <input
-                              type="hidden"
-                              name="name"
-                              value={item.name}
-                            />
-                            <input
-                              type="hidden"
-                              name="guid"
-                              value={currentGuid}
-                            />
-                            <button className="primary" type="submit">
+                      <div className='ai-row-body'>
+                        <div className='ai-row-actions'>
+                          <PanelForm action='/panel/action/use-ai' className='panel-action-form' method='post'>
+                            <input type='hidden' name='name' value={item.name} />
+                            <input type='hidden' name='guid' value={currentGuid} />
+                            <button className='primary' type='submit'>
                               使用这个AI
                             </button>
                           </PanelForm>
-                          <PanelForm
-                            action="/panel/action/delete-ai"
-                            className="panel-action-form"
-                            method="post"
-                          >
-                            <input
-                              type="hidden"
-                              name="name"
-                              value={item.name}
-                            />
-                            <button className="subtle danger" type="submit">
+                          <PanelForm action='/panel/action/delete-ai' className='panel-action-form' method='post'>
+                            <input type='hidden' name='name' value={item.name} />
+                            <button className='subtle danger' type='submit'>
                               删除AI
                             </button>
                           </PanelForm>
                         </div>
-                        <div className="ai-fields">
-                          <div className="field">
-                            <label htmlFor={`ai-name-${item.name}`}>
-                              AI名称
-                            </label>
-                            <input
-                              id={`ai-name-${item.name}`}
-                              defaultValue={item.name}
-                            />
+                        <div className='ai-fields'>
+                          <div className='field'>
+                            <label htmlFor={`ai-name-${item.name}`}>AI名称</label>
+                            <input id={`ai-name-${item.name}`} defaultValue={item.name} />
                           </div>
-                          <div className="field">
-                            <label htmlFor={`ai-host-${item.name}`}>
-                              主机地址 host
-                            </label>
-                            <input
-                              id={`ai-host-${item.name}`}
-                              defaultValue={item.host}
-                            />
+                          <div className='field'>
+                            <label htmlFor={`ai-host-${item.name}`}>主机地址 host</label>
+                            <input id={`ai-host-${item.name}`} defaultValue={item.host} />
                           </div>
-                          <div className="field">
-                            <label htmlFor={`ai-key-${item.name}`}>
-                              api_key
-                            </label>
-                            <input
-                              id={`ai-key-${item.name}`}
-                              type="password"
-                              defaultValue={item.key}
-                            />
+                          <div className='field'>
+                            <label htmlFor={`ai-key-${item.name}`}>api_key</label>
+                            <input id={`ai-key-${item.name}`} type='password' defaultValue={item.key} />
                           </div>
-                          <div className="field">
-                            <label htmlFor={`ai-model-${item.name}`}>
-                              模型
-                            </label>
-                            <input
-                              id={`ai-model-${item.name}`}
-                              defaultValue={item.model}
-                            />
+                          <div className='field'>
+                            <label htmlFor={`ai-model-${item.name}`}>模型</label>
+                            <input id={`ai-model-${item.name}`} defaultValue={item.model} />
                           </div>
                         </div>
                       </div>
                     </details>
                   ))
                 ) : (
-                  <div className="empty-state">
-                    Redis 中还没有 AI 模型配置，可通过 #添加ai
-                    或后续面板表单创建。
-                  </div>
+                  <div className='empty-state'>Redis 中还没有 AI 模型配置，可通过 #添加ai 或后续面板表单创建。</div>
                 )}
               </div>
             </details>
 
-            <h2 className="section-title">Redis数据预览</h2>
-            <textarea
-              className="editor"
-              spellCheck={false}
-              defaultValue={createRedisPreview(
-                aiConfigs,
-                currentAI,
-                redisError,
-              )}
-            />
+            <h2 className='section-title'>Redis数据预览</h2>
+            <textarea className='editor' spellCheck={false} defaultValue={createRedisPreview(aiConfigs, currentAI, redisError)} />
 
-            <h2 className="section-title">配置文件</h2>
-            <textarea
-              className="editor"
-              spellCheck={false}
-              defaultValue={configValue}
-            />
+            <h2 className='section-title'>配置文件</h2>
+            <textarea className='editor' spellCheck={false} defaultValue={configValue} />
           </div>
         </div>
       </section>
@@ -2416,20 +2037,20 @@ const ConfigPage = ({
 
 const ChatPage = ({
   aiConfigs = [],
-  currentAI = "",
-  chatGuid = "global",
-  chatUserId = "webuser",
+  currentAI = '',
+  chatGuid = 'global',
+  chatUserId = 'webuser',
   chatNickname = chatUserId,
-  chatModel = "",
+  chatModel = '',
   groupGuidOptions = [],
   workspaceNames = [],
   promptOptions = [],
-  currentPrompt = "",
+  currentPrompt = '',
   chatMessages = [],
   currentGroupConfig = null,
-  panelStatus = "",
-  panelMessage = "",
-  chatConfigOpen = false,
+  panelStatus = '',
+  panelMessage = '',
+  chatConfigOpen = false
 }: {
   aiConfigs?: AIConfigDraft[];
   currentAI?: string;
@@ -2447,24 +2068,14 @@ const ChatPage = ({
   panelMessage?: string;
   chatConfigOpen?: boolean;
 }) => {
-  const chatHref = `/panel/chat?guid=${encodeURIComponent(
-    chatGuid,
-  )}&userId=${encodeURIComponent(chatUserId)}&nickname=${encodeURIComponent(
-    chatNickname,
-  )}`;
-  const modelLabel = chatModel || currentAI || "AI Chat";
+  const chatHref = `/panel/chat?guid=${encodeURIComponent(chatGuid)}&userId=${encodeURIComponent(chatUserId)}&nickname=${encodeURIComponent(chatNickname)}`;
+  const modelLabel = chatModel || currentAI || 'AI Chat';
   const hasMessages = chatMessages.length > 0;
 
   return (
-    <section className="panel chat-panel">
-      {panelMessage ? (
-        <div
-          className={`notice ${panelStatus === "error" ? "error" : "success"}`}
-        >
-          {panelMessage}
-        </div>
-      ) : null}
-      <div className="chat-layout">
+    <section className='panel chat-panel'>
+      {panelMessage ? <div className={`notice ${panelStatus === 'error' ? 'error' : 'success'}`}>{panelMessage}</div> : null}
+      <div className='chat-layout'>
         <ChatConfigPanel
           aiConfigs={aiConfigs}
           currentAI={currentAI}
@@ -2478,13 +2089,13 @@ const ChatPage = ({
           currentPrompt={currentPrompt}
           currentGroupConfig={currentGroupConfig}
           chatHref={chatHref}
-          idPrefix="desktop"
-          className="chat-config-panel chat-config-panel-desktop"
+          idPrefix='desktop'
+          className='chat-config-panel chat-config-panel-desktop'
           defaultOpen
         />
 
-        <div className="chat-main">
-          <div className="chat-head">
+        <div className='chat-main'>
+          <div className='chat-head'>
             <ChatConfigPanel
               aiConfigs={aiConfigs}
               currentAI={currentAI}
@@ -2498,100 +2109,65 @@ const ChatPage = ({
               currentPrompt={currentPrompt}
               currentGroupConfig={currentGroupConfig}
               chatHref={chatHref}
-              idPrefix="mobile"
-              className="chat-config-panel chat-config-panel-mobile"
+              idPrefix='mobile'
+              className='chat-config-panel chat-config-panel-mobile'
               defaultOpen={chatConfigOpen}
             />
-            <div className="chat-model-pill">
+            <div className='chat-model-pill'>
               <span>{modelLabel}</span>
             </div>
-            <div className="chat-top-actions">
-              <PanelLink
-                className="chat-icon-button"
-                href={chatHref}
-                aria-label="刷新"
-              >
+            <div className='chat-top-actions'>
+              <PanelLink className='chat-icon-button' href={chatHref} aria-label='刷新'>
                 刷新
               </PanelLink>
-              <PanelForm
-                action="/panel/action/clear-chat"
-                className="clear-chat-form"
-                method="post"
-              >
-                <input type="hidden" name="guid" value={chatGuid} />
-                <input type="hidden" name="userId" value={chatUserId} />
-                <input type="hidden" name="nickname" value={chatNickname} />
-                <button
-                  className="chat-icon-button"
-                  type="submit"
-                  aria-label="清空聊天"
-                >
+              <PanelForm action='/panel/action/clear-chat' className='clear-chat-form' method='post'>
+                <input type='hidden' name='guid' value={chatGuid} />
+                <input type='hidden' name='userId' value={chatUserId} />
+                <input type='hidden' name='nickname' value={chatNickname} />
+                <button className='chat-icon-button' type='submit' aria-label='清空聊天'>
                   清空
                 </button>
               </PanelForm>
             </div>
           </div>
 
-          <div className={`messages ${hasMessages ? "" : "empty"}`}>
+          <div className={`messages ${hasMessages ? '' : 'empty'}`}>
             {hasMessages ? (
               chatMessages.map((item, index) => (
-                <div
-                  className={`message ${item.from}`}
-                  key={`${item.from}-${index}-${item.time}`}
-                >
-                  <div className="message-meta">
+                <div className={`message ${item.from}`} key={`${item.from}-${index}-${item.time}`}>
+                  <div className='message-meta'>
                     <span>{item.name}</span>
                     <span>{item.time}</span>
                   </div>
-                  {item.text ? (
-                    <div className="message-text">{item.text}</div>
-                  ) : null}
+                  {item.text ? <div className='message-text'>{item.text}</div> : null}
                   {item.images?.length ? (
-                    <div className="message-images">
+                    <div className='message-images'>
                       {item.images.map((image, imageIndex) => (
-                        <PanelImage
-                          alt="AI回复图片"
-                          key={`${image}-${imageIndex}`}
-                          src={image}
-                        />
+                        <PanelImage alt='AI回复图片' key={`${image}-${imageIndex}`} src={image} />
                       ))}
                     </div>
                   ) : null}
                 </div>
               ))
             ) : (
-              <div className="chat-empty-state">
+              <div className='chat-empty-state'>
                 <h2>有什么可以帮忙的？</h2>
-                <div className="chat-empty-meta">
+                <div className='chat-empty-meta'>
                   群号 {chatGuid} / {chatNickname}({chatUserId})
                 </div>
               </div>
             )}
           </div>
 
-          <div className="composer">
-            <PanelForm
-              action="/panel/action/chat"
-              className="chat-composer-form"
-              method="post"
-            >
-              <input type="hidden" name="guid" value={chatGuid} />
-              <input type="hidden" name="userId" value={chatUserId} />
-              <input type="hidden" name="nickname" value={chatNickname} />
-              <div className="composer-row">
-                <textarea
-                  aria-label="聊天输入"
-                  name="message"
-                  placeholder="输入消息..."
-                  required
-                  defaultValue=""
-                />
-                <div className="chat-form-actions">
-                  <button
-                    className="send-button"
-                    type="submit"
-                    aria-label="发送"
-                  >
+          <div className='composer'>
+            <PanelForm action='/panel/action/chat' className='chat-composer-form' method='post'>
+              <input type='hidden' name='guid' value={chatGuid} />
+              <input type='hidden' name='userId' value={chatUserId} />
+              <input type='hidden' name='nickname' value={chatNickname} />
+              <div className='composer-row'>
+                <textarea aria-label='聊天输入' name='message' placeholder='输入消息...' required defaultValue='' />
+                <div className='chat-form-actions'>
+                  <button className='send-button' type='submit' aria-label='发送'>
                     ↑
                   </button>
                 </div>
@@ -2609,7 +2185,7 @@ const PanelStateScript = ({ restoreScrollY }: { restoreScrollY?: number }) => (
     dangerouslySetInnerHTML={{
       __html: `
 (function () {
-  var restoreScrollY = ${Number.isFinite(restoreScrollY) ? restoreScrollY : "null"};
+  var restoreScrollY = ${Number.isFinite(restoreScrollY) ? restoreScrollY : 'null'};
 
   function upsertHidden(form, name, value) {
     var input = form.querySelector('input[name="' + name + '"]');
@@ -2740,7 +2316,7 @@ const PanelStateScript = ({ restoreScrollY }: { restoreScrollY?: number }) => (
     restorePanelScroll();
   }
 })();
-`,
+`
     }}
   />
 );
@@ -2779,7 +2355,7 @@ const PanelNoticeScript = () => (
     cleanNoticeParams();
   }, 2600);
 })();
-`,
+`
     }}
   />
 );
@@ -3016,65 +2592,58 @@ const PanelChatScript = () => (
     }
   });
 })();
-`,
+`
     }}
   />
 );
 
 export default function PanelPreview({
-  standaloneServer,
-  page = "config",
+  page = 'config',
   aiConfigs = [],
   groupConfigs = [],
-  currentAI = "",
-  currentGuid = "global",
-  redisError = "",
-  panelStatus = "",
-  panelMessage = "",
+  currentAI = '',
+  currentGuid = 'global',
+  redisError = '',
+  panelStatus = '',
+  panelMessage = '',
   restoreGroupListOpen = true,
   restoreOpenGroups = [],
   restoreAiListOpen = false,
   restoreOpenRows = [],
   restoreScrollY,
   chatGuid = currentGuid,
-  chatUserId = "webuser",
+  chatUserId = 'webuser',
   chatNickname = chatUserId,
-  chatModel = "",
+  chatModel = '',
   groupGuidOptions = [],
   workspaceNames = [],
   promptOptions = [],
-  currentPrompt = "",
+  currentPrompt = '',
   chatMessages = [],
   currentGroupConfig = null,
-  chatConfigOpen = false,
+  chatConfigOpen = false
 }: PanelPreviewProps) {
   return (
     <html>
       <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name='viewport' content='width=device-width, initial-scale=1' />
         <title>AlemonJS AI 面板</title>
         <AppStyle />
       </head>
       <body>
-        <main className={`shell ${page === "chat" ? "chat-shell" : ""}`}>
-          <header
-            className={`header ${page === "chat" ? "chat-page-header" : ""}`}
-          >
-            <div className="brand">
-              <div className="logo">AI</div>
+        <main className={`shell ${page === 'chat' ? 'chat-shell' : ''}`}>
+          <header className={`header ${page === 'chat' ? 'chat-page-header' : ''}`}>
+            <div className='brand'>
+              <div className='logo'>AI</div>
               <div>
                 <h1>AlemonJS Aichat</h1>
-                <div className="meta">网页控制台</div>
+                <div className='meta'>网页控制台</div>
               </div>
             </div>
             {renderNav(page)}
           </header>
 
-          {page === "config" && standaloneServer ? (
-            <PanelServerControls state={standaloneServer} />
-          ) : null}
-
-          {page === "chat" ? (
+          {page === 'chat' ? (
             <ChatPage
               aiConfigs={aiConfigs}
               currentAI={currentAI}
@@ -3110,7 +2679,7 @@ export default function PanelPreview({
         </main>
         <PanelStateScript restoreScrollY={restoreScrollY} />
         <PanelNoticeScript />
-        {page === "chat" ? <PanelChatScript /> : null}
+        {page === 'chat' ? <PanelChatScript /> : null}
       </body>
     </html>
   );
