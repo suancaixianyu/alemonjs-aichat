@@ -1,6 +1,6 @@
 /** 动态工具加载：常驻少量工具 + search_tools 按需追加 schema */
 
-export const SEARCH_TOOL_NAME = "search_tools";
+export const SEARCH_TOOL_NAME = 'search_tools';
 
 export const TOOL_SEARCH_USAGE_PROMPT = `
 ## 动态工具查找
@@ -11,317 +11,230 @@ export const TOOL_SEARCH_USAGE_PROMPT = `
 `;
 export const SEARCH_TOOL_LIMIT_PER_TURN = 20;
 export const MAX_TOOL_ROUNDS = 100;
-export const ALWAYS_ON_TOOL_NAMES = [
-  "LocalBrowser",
-  "RunServerCommand",
-  "ReadChatFile",
-];
-export const TOOL_DISABLED_REASON = "当前已关闭，无法使用";
-export const TOOL_UNAVAILABLE_REASON = "当前会话不可用";
-export const TOOL_ROUND_LIMIT_FALLBACK = "已达工具轮次上限，请缩小问题后重试";
-export const SEARCH_LIMIT_MESSAGE = "搜索次数已达上限，请直接使用已加载的工具";
+export const ALWAYS_ON_TOOL_NAMES = ['LocalBrowser', 'RunServerCommand', 'ReadChatFile'];
+export const TOOL_DISABLED_REASON = '当前已关闭，无法使用';
+export const TOOL_UNAVAILABLE_REASON = '当前会话不可用';
+export const TOOL_ROUND_LIMIT_FALLBACK = '已达工具轮次上限，请缩小问题后重试';
+export const SEARCH_LIMIT_MESSAGE = '搜索次数已达上限，请直接使用已加载的工具';
 export const LOADED_TOOLS_TTL_SECONDS = 30 * 60;
 export const AUTO_TOOLS_TTL_SECONDS = 60 * 60;
 export const AUTO_TOOL_LIMIT = 3;
 export const AUTO_TOOL_MIN_USES = 5;
 export const TOOL_USAGE_DAYS = 7;
 
-export type ToolSearchMode = "dynamic" | "full";
+export type ToolSearchMode = 'dynamic' | 'full';
 
 export const searchToolDefinition = {
-  type: "function",
+  type: 'function',
   function: {
     name: SEARCH_TOOL_NAME,
     description:
-      "当本轮工具列表中没有适合的工具时，按用户任务查找当前会话可用工具。query 写具体任务；为空或「全部」时列出所有工具简介。本工具只查找并加载，不执行目标操作。available=true 的工具会在下一次请求中加载，请在下一轮直接调用该工具；available=false 表示当前会话不可用。",
+      '当本轮工具列表中没有适合的工具时，按用户任务查找当前会话可用工具。query 写具体任务；为空或「全部」时列出所有工具简介。本工具只查找并加载，不执行目标操作。available=true 的工具会在下一次请求中加载，请在下一轮直接调用该工具；available=false 表示当前会话不可用。',
     parameters: {
-      type: "object",
+      type: 'object',
       properties: {
         query: {
-          type: "string",
-          description: "需要完成的操作",
-        },
+          type: 'string',
+          description: '需要完成的操作'
+        }
       },
-      required: ["query"],
-    },
-  },
+      required: ['query']
+    }
+  }
 };
 
 /** 每个工具的中文别名与 20 字以内简介（手写，不要截断 description） */
-export const TOOL_META: Record<string, { summary: string; aliases: string[] }> =
-  {
-    SendChatFile: {
-      summary: "发送文件到当前 scbbs 会话",
-      aliases: ["发送文件", "发文件", "附件", "导出", "下载", "发送附件"],
-    },
-    ManageCredentials: {
-      summary: "主人私聊加密保存和管理凭据",
-      aliases: [
-        "凭据",
-        "密码",
-        "账号",
-        "token",
-        "密钥",
-        "私钥",
-        "保存密码",
-        "credentials",
-        "secret",
-      ],
-    },
-    MiniMaxVoice: {
-      summary: "MiniMax 语音合成",
-      aliases: ["语音", "配音", "说话", "音色", "朗读", "tts"],
-    },
-    GenerateSpeech: {
-      summary: "OpenAI TTS 合成语音",
-      aliases: [
-        "语音",
-        "说话",
-        "朗读",
-        "配音",
-        "tts",
-        "openai语音",
-        "gpt语音",
-        "自然语音",
-        "gpt-4o-mini-tts",
-      ],
-    },
-    DsTtsSpeak: {
-      summary: "DS官方朗读需浏览器",
-      aliases: [
-        "DS朗读",
-        "深度求索语音",
-        "ds朗读",
-        "deepseek朗读",
-        "贝壳",
-        "白浪",
-        "海星",
-        "暗潮",
-        "语音",
-        "朗读",
-        "tts",
-      ],
-    },
-    DsTtsStatus: {
-      summary: "DS朗读浏览器状态",
-      aliases: ["DS朗读状态", "ds朗读状态", "深度求索语音状态"],
-    },
-    ConvertToImageUrl: {
-      summary: "图片转为可查看链接",
-      aliases: ["图片", "看图", "链接", "直链"],
-    },
-    StableDiffusionGenerateImage: {
-      summary: "SD 生成图片",
-      aliases: ["图片", "生图", "画图", "绘画", "sd"],
-    },
-    StableDiffusionImageToPrompt: {
-      summary: "SD 动漫图转提示词",
-      aliases: ["图片", "反推", "提示词", "tag"],
-    },
-    DescribeImage: {
-      summary: "识图/OCR 描述图片",
-      aliases: ["识图", "看图", "图片", "ocr", "文字识别"],
-    },
-    GrokGenerateImage: {
-      summary: "Grok 生成或编辑图片",
-      aliases: ["图片", "生图", "画图", "绘画", "修图"],
-    },
-    GPTGenerateImage: {
-      summary: "GPT 生成或编辑图片",
-      aliases: ["图片", "生图", "画图", "绘画", "修图"],
-    },
-    getSKILLDetail: {
-      summary: "获取技能详情",
-      aliases: ["技能", "skill", "说明"],
-    },
-    AgentListWorkspaces: {
-      summary: "列出 agent 工作目录",
-      aliases: ["工作目录", "项目", "目录", "workspace"],
-    },
-    AgentCreateWorkspace: {
-      summary: "创建 agent 工作目录",
-      aliases: ["工作目录", "新建项目", "创建项目"],
-    },
-    AgentCloneRepository: {
-      summary: "克隆公开 Git 仓库",
-      aliases: ["克隆", "git", "仓库", "clone", "下载代码"],
-    },
-    AgentReviewProjectCommand: {
-      summary: "审核项目命令安全性",
-      aliases: ["审核", "命令", "安全"],
-    },
-    RunServerCommand: {
-      summary: "在服务器执行运维指令",
-      aliases: [
-        "运行指令",
-        "命令",
-        "终端",
-        "shell",
-        "服务器",
-        "运维",
-        "docker",
-        "pm2",
-        "日志",
-        "部署",
-      ],
-    },
-    AgentGitOperation: {
-      summary: "查看/切换 Git 分支",
-      aliases: ["git", "分支", "切换分支", "远端"],
-    },
-    AgentProjectCommand: {
-      summary: "在工作目录执行项目命令",
-      aliases: ["项目命令", "命令", "解压", "重命名", "构建", "npm"],
-    },
-    AgentReadFileLines: {
-      summary: "读取文件指定行",
-      aliases: ["读文件", "读取", "查看文件", "代码"],
-    },
-    AgentWriteFile: {
-      summary: "写入或追加文件",
-      aliases: ["写文件", "写入", "保存", "代码"],
-    },
-    AgentInsertFile: {
-      summary: "在指定行前插入内容",
-      aliases: ["插入", "改代码", "编辑文件"],
-    },
-    AgentReplaceFileRange: {
-      summary: "替换文件中连续行",
-      aliases: ["替换", "修改", "改代码", "编辑文件"],
-    },
-    AgentCreateFile: {
-      summary: "创建新文件",
-      aliases: ["新建文件", "创建文件", "写文件"],
-    },
-    AgentDeleteFile: {
-      summary: "删除工作目录内文件",
-      aliases: ["删除文件", "删除", "移除"],
-    },
-    AgentListFiles: {
-      summary: "列出文件夹内文件",
-      aliases: ["文件列表", "目录", "ls", "列出文件"],
-    },
-    AgentSearchFiles: {
-      summary: "搜索项目文件名和内容",
-      aliases: [
-        "搜索文件", "查找", "查找文件", "找文件", "查找代码",
-        "搜索代码", "grep", "代码搜索", "项目搜索",
-      ],
-    },
-    AgentUploadFileToR2: {
-      summary: "上传文件到 R2 拿链接",
-      aliases: ["上传", "r2", "外链", "分享文件", "发布文件"],
-    },
-    ReadRemoteFile: {
-      summary: "按 URL 读取远程文件",
-      aliases: ["读取文件", "下载", "附件", "远程文件", "url"],
-    },
-    ReadChatFile: {
-      summary: "解析附件、文档、图片与压缩包",
-      aliases: [
-        "文件",
-        "附件",
-        "图片",
-        "文档",
-        "PDF",
-        "Word",
-        "Excel",
-        "docx",
-        "xlsx",
-        "压缩包",
-        "解压",
-        "zip",
-        "tar",
-        "gz",
-        "目录",
-        "读取文件",
-      ],
-    },
-    GetCommand: {
-      summary: "获取框架指令列表",
-      aliases: ["指令列表", "帮助", "命令列表", "菜单"],
-    },
-    LocalBrowser: {
-      summary: "本机浏览器搜索/访问网页",
-      aliases: [
-        "搜索",
-        "联网",
-        "上网",
-        "网页",
-        "浏览器",
-        "百度",
-        "谷歌",
-        "新闻",
-      ],
-    },
-    ExecuteAlemonCommand: {
-      summary: "执行 AlemonJS 指令",
-      aliases: ["执行指令", "指令", "配置", "切换"],
-    },
-    SubscribeNextUserMessage: {
-      summary: "订阅用户下一条发言",
-      aliases: ["等待", "下一条", "稍后", "订阅"],
-    },
-    ScheduleAITask: {
-      summary: "设置/查看定时 AI 任务",
-      aliases: ["定时", "提醒", "闹钟", "计划任务", "稍后提醒"],
-    },
-    ConfigureRandomHeartbeat: {
-      summary: "查看/调整随机心跳区间",
-      aliases: ["随机心跳", "心跳区间", "心跳", "主动消息间隔"],
-    },
-    MemoryOperation: {
-      summary: "读写长期记忆与归档",
-      aliases: ["记忆", "记住", "回忆", "历史", "归档"],
-    },
-    ping: {
-      summary: "检测主机是否可达",
-      aliases: ["ping", "连通", "网络检测", "延迟"],
-    },
-    http_request: {
-      summary: "发送 HTTP 请求",
-      aliases: ["http", "接口", "api", "请求", "网页"],
-    },
-    getAlemonjsConfig: {
-      summary: "获取框架配置",
-      aliases: ["框架配置", "配置", "alemonjs"],
-    },
-    RunOpencode: {
-      summary: "启动 opencode 服务",
-      aliases: ["opencode", "编程", "写代码", "代码助手"],
-    },
-    RunCodex: {
-      summary: "调用 Codex CLI 执行任务",
-      aliases: ["codex", "编程", "写代码", "代码助手"],
-    },
-    XianyuGame: {
-      summary: "咸鱼游戏：扫雷/象棋/推箱子等6款",
-      aliases: [
-        "游戏",
-        "玩",
-        "下棋",
-        "扫雷",
-        "扫镭",
-        "五子棋",
-        "象棋",
-        "中国象棋",
-        "斗兽棋",
-        "动物棋",
-        "推箱子",
-        "24点",
-        "二十四点",
-      ],
-    },
-    SubAgent: {
-      summary: "派遣后台子 agent",
-      aliases: ["子代理", "后台", "并行", "派遣", "agent"],
-    },
-  };
+export const TOOL_META: Record<string, { summary: string; aliases: string[] }> = {
+  SendChatCard: {
+    summary: '发送帖子、名片或音乐卡片',
+    aliases: ['发卡片', '分享帖子', '资源卡片', '用户主页', '名片', '点歌', '音乐分享', '网易云', '哔哩哔哩']
+  },
+  SendChatFile: {
+    summary: '发送文件到当前 scbbs 会话',
+    aliases: ['发送文件', '发文件', '附件', '导出', '下载', '发送附件']
+  },
+  ManageCredentials: {
+    summary: '主人私聊加密保存和管理凭据',
+    aliases: ['凭据', '密码', '账号', 'token', '密钥', '私钥', '保存密码', 'credentials', 'secret']
+  },
+  MiniMaxVoice: {
+    summary: 'MiniMax 语音合成',
+    aliases: ['语音', '配音', '说话', '音色', '朗读', 'tts']
+  },
+  GenerateSpeech: {
+    summary: 'OpenAI TTS 合成语音',
+    aliases: ['语音', '说话', '朗读', '配音', 'tts', 'openai语音', 'gpt语音', '自然语音', 'gpt-4o-mini-tts']
+  },
+  DsTtsSpeak: {
+    summary: 'DS官方朗读需浏览器',
+    aliases: ['DS朗读', '深度求索语音', 'ds朗读', 'deepseek朗读', '贝壳', '白浪', '海星', '暗潮', '语音', '朗读', 'tts']
+  },
+  DsTtsStatus: {
+    summary: 'DS朗读浏览器状态',
+    aliases: ['DS朗读状态', 'ds朗读状态', '深度求索语音状态']
+  },
+  ConvertToImageUrl: {
+    summary: '图片转为可查看链接',
+    aliases: ['图片', '看图', '链接', '直链']
+  },
+  StableDiffusionGenerateImage: {
+    summary: 'SD 生成图片',
+    aliases: ['图片', '生图', '画图', '绘画', 'sd']
+  },
+  StableDiffusionImageToPrompt: {
+    summary: 'SD 动漫图转提示词',
+    aliases: ['图片', '反推', '提示词', 'tag']
+  },
+  DescribeImage: {
+    summary: '识图/OCR 描述图片',
+    aliases: ['识图', '看图', '图片', 'ocr', '文字识别']
+  },
+  GrokGenerateImage: {
+    summary: 'Grok 生成或编辑图片',
+    aliases: ['图片', '生图', '画图', '绘画', '修图']
+  },
+  GPTGenerateImage: {
+    summary: 'GPT 生成或编辑图片',
+    aliases: ['图片', '生图', '画图', '绘画', '修图']
+  },
+  getSKILLDetail: {
+    summary: '获取技能详情',
+    aliases: ['技能', 'skill', '说明']
+  },
+  AgentListWorkspaces: {
+    summary: '列出 agent 工作目录',
+    aliases: ['工作目录', '项目', '目录', 'workspace']
+  },
+  AgentCreateWorkspace: {
+    summary: '创建 agent 工作目录',
+    aliases: ['工作目录', '新建项目', '创建项目']
+  },
+  AgentCloneRepository: {
+    summary: '克隆公开 Git 仓库',
+    aliases: ['克隆', 'git', '仓库', 'clone', '下载代码']
+  },
+  AgentReviewProjectCommand: {
+    summary: '审核项目命令安全性',
+    aliases: ['审核', '命令', '安全']
+  },
+  RunServerCommand: {
+    summary: '在服务器执行运维指令',
+    aliases: ['运行指令', '命令', '终端', 'shell', '服务器', '运维', 'docker', 'pm2', '日志', '部署']
+  },
+  AgentGitOperation: {
+    summary: '查看/切换 Git 分支',
+    aliases: ['git', '分支', '切换分支', '远端']
+  },
+  AgentProjectCommand: {
+    summary: '在工作目录执行项目命令',
+    aliases: ['项目命令', '命令', '解压', '重命名', '构建', 'npm']
+  },
+  AgentReadFileLines: {
+    summary: '读取文件指定行',
+    aliases: ['读文件', '读取', '查看文件', '代码']
+  },
+  AgentWriteFile: {
+    summary: '写入或追加文件',
+    aliases: ['写文件', '写入', '保存', '代码']
+  },
+  AgentInsertFile: {
+    summary: '在指定行前插入内容',
+    aliases: ['插入', '改代码', '编辑文件']
+  },
+  AgentReplaceFileRange: {
+    summary: '替换文件中连续行',
+    aliases: ['替换', '修改', '改代码', '编辑文件']
+  },
+  AgentCreateFile: {
+    summary: '创建新文件',
+    aliases: ['新建文件', '创建文件', '写文件']
+  },
+  AgentDeleteFile: {
+    summary: '删除工作目录内文件',
+    aliases: ['删除文件', '删除', '移除']
+  },
+  AgentListFiles: {
+    summary: '列出文件夹内文件',
+    aliases: ['文件列表', '目录', 'ls', '列出文件']
+  },
+  AgentSearchFiles: {
+    summary: '搜索项目文件名和内容',
+    aliases: ['搜索文件', '查找', '查找文件', '找文件', '查找代码', '搜索代码', 'grep', '代码搜索', '项目搜索']
+  },
+  AgentUploadFileToR2: {
+    summary: '上传文件到 R2 拿链接',
+    aliases: ['上传', 'r2', '外链', '分享文件', '发布文件']
+  },
+  ReadRemoteFile: {
+    summary: '按 URL 读取远程文件',
+    aliases: ['读取文件', '下载', '附件', '远程文件', 'url']
+  },
+  ReadChatFile: {
+    summary: '解析附件、文档、图片与压缩包',
+    aliases: ['文件', '附件', '图片', '文档', 'PDF', 'Word', 'Excel', 'docx', 'xlsx', '压缩包', '解压', 'zip', 'tar', 'gz', '目录', '读取文件']
+  },
+  GetCommand: {
+    summary: '获取框架指令列表',
+    aliases: ['指令列表', '帮助', '命令列表', '菜单']
+  },
+  LocalBrowser: {
+    summary: '本机浏览器搜索/访问网页',
+    aliases: ['搜索', '联网', '上网', '网页', '浏览器', '百度', '谷歌', '新闻']
+  },
+  ExecuteAlemonCommand: {
+    summary: '执行 AlemonJS 指令',
+    aliases: ['执行指令', '指令', '配置', '切换']
+  },
+  SubscribeNextUserMessage: {
+    summary: '订阅用户下一条发言',
+    aliases: ['等待', '下一条', '稍后', '订阅']
+  },
+  ScheduleAITask: {
+    summary: '设置/查看定时 AI 任务',
+    aliases: ['定时', '提醒', '闹钟', '计划任务', '稍后提醒']
+  },
+  ConfigureRandomHeartbeat: {
+    summary: '查看/调整随机心跳区间',
+    aliases: ['随机心跳', '心跳区间', '心跳', '主动消息间隔']
+  },
+  MemoryOperation: {
+    summary: '读写长期记忆与归档',
+    aliases: ['记忆', '记住', '回忆', '历史', '归档']
+  },
+  ping: {
+    summary: '检测主机是否可达',
+    aliases: ['ping', '连通', '网络检测', '延迟']
+  },
+  http_request: {
+    summary: '发送 HTTP 请求',
+    aliases: ['http', '接口', 'api', '请求', '网页']
+  },
+  getAlemonjsConfig: {
+    summary: '获取框架配置',
+    aliases: ['框架配置', '配置', 'alemonjs']
+  },
+  RunOpencode: {
+    summary: '启动 opencode 服务',
+    aliases: ['opencode', '编程', '写代码', '代码助手']
+  },
+  RunCodex: {
+    summary: '调用 Codex CLI 执行任务',
+    aliases: ['codex', '编程', '写代码', '代码助手']
+  },
+  XianyuGame: {
+    summary: '咸鱼游戏：扫雷/象棋/推箱子等6款',
+    aliases: ['游戏', '玩', '下棋', '扫雷', '扫镭', '五子棋', '象棋', '中国象棋', '斗兽棋', '动物棋', '推箱子', '24点', '二十四点']
+  },
+  SubAgent: {
+    summary: '派遣后台子 agent',
+    aliases: ['子代理', '后台', '并行', '派遣', 'agent']
+  }
+};
 
-const getName = (tool: any) => String(tool?.function?.name ?? "");
+const getName = (tool: any) => String(tool?.function?.name ?? '');
 
 const tokenize = (text: string): string[] => {
-  const lower = String(text || "").toLowerCase();
+  const lower = String(text || '').toLowerCase();
   const tokens = new Set<string>();
   for (const word of lower.match(/[a-z0-9_]+/g) ?? []) {
     if (word.length >= 2) tokens.add(word);
@@ -334,15 +247,15 @@ const tokenize = (text: string): string[] => {
 };
 
 export const isListAllQuery = (query: unknown) => {
-  const q = String(query ?? "")
+  const q = String(query ?? '')
     .trim()
     .toLowerCase();
-  return q === "" || q === "全部" || q === "所有" || q === "all";
+  return q === '' || q === '全部' || q === '所有' || q === 'all';
 };
 
 export const scoreTool = (tool: any, query: string): number => {
   const name = getName(tool).toLowerCase();
-  const q = String(query || "")
+  const q = String(query || '')
     .toLowerCase()
     .trim();
   if (!q) return 0;
@@ -356,12 +269,9 @@ export const scoreTool = (tool: any, query: string): number => {
   for (const alias of meta?.aliases ?? []) {
     const a = alias.toLowerCase();
     if (q.includes(a)) score += 6;
-    else if (tokenize(a).some((t) => t.length >= 2 && tokens.includes(t)))
-      score += 3;
+    else if (tokenize(a).some(t => t.length >= 2 && tokens.includes(t))) score += 3;
   }
-  const descText = `${tool?.function?.description ?? ""} ${meta?.summary ?? ""} ${Object.keys(
-    tool?.function?.parameters?.properties ?? {},
-  ).join(" ")}`;
+  const descText = `${tool?.function?.description ?? ''} ${meta?.summary ?? ''} ${Object.keys(tool?.function?.parameters?.properties ?? {}).join(' ')}`;
   const descTokens = new Set(tokenize(descText));
   for (const token of tokens) if (descTokens.has(token)) score += 1;
   return score;
@@ -370,77 +280,53 @@ export const scoreTool = (tool: any, query: string): number => {
 export const SEARCH_SCORE_THRESHOLD = 3;
 
 /** 搜索工具；availableNames 为本会话真实可用（开关打开且未被会话过滤）的工具名 */
-export const searchTools = (
-  allTools: any[],
-  availableNames: Set<string>,
-  query: unknown,
-  disabledNames: Set<string> = new Set(),
-) => {
+export const searchTools = (allTools: any[], availableNames: Set<string>, query: unknown, disabledNames: Set<string> = new Set()) => {
   const describe = (name: string) =>
     availableNames.has(name)
       ? {}
       : {
-          reason: disabledNames.has(name)
-            ? TOOL_DISABLED_REASON
-            : TOOL_UNAVAILABLE_REASON,
+          reason: disabledNames.has(name) ? TOOL_DISABLED_REASON : TOOL_UNAVAILABLE_REASON
         };
-  const named = allTools.filter(
-    (tool) => getName(tool) && getName(tool) !== SEARCH_TOOL_NAME,
-  );
+  const named = allTools.filter(tool => getName(tool) && getName(tool) !== SEARCH_TOOL_NAME);
   if (isListAllQuery(query)) {
     return {
-      mode: "list" as const,
-      tools: named.map((tool) => ({
+      mode: 'list' as const,
+      tools: named.map(tool => ({
         name: getName(tool),
-        brief: TOOL_META[getName(tool)]?.summary ?? "",
-        available: availableNames.has(getName(tool)),
+        brief: TOOL_META[getName(tool)]?.summary ?? '',
+        available: availableNames.has(getName(tool))
       })),
-      loadNames: [] as string[],
+      loadNames: [] as string[]
     };
   }
   const hits = named
-    .map((tool) => ({ tool, score: scoreTool(tool, String(query)) }))
-    .filter((item) => item.score >= SEARCH_SCORE_THRESHOLD)
+    .map(tool => ({ tool, score: scoreTool(tool, String(query)) }))
+    .filter(item => item.score >= SEARCH_SCORE_THRESHOLD)
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
     .map(({ tool }) => ({
       name: getName(tool),
-      description:
-        TOOL_META[getName(tool)]?.summary ||
-        String(tool?.function?.description ?? "").trim(),
+      description: TOOL_META[getName(tool)]?.summary || String(tool?.function?.description ?? '').trim(),
       available: availableNames.has(getName(tool)),
-      ...describe(getName(tool)),
+      ...describe(getName(tool))
     }));
   return {
-    mode: "search" as const,
+    mode: 'search' as const,
     tools: hits,
-    loadNames: hits.filter((hit) => hit.available).map((hit) => hit.name),
+    loadNames: hits.filter(hit => hit.available).map(hit => hit.name)
   };
 };
 
 /** 按近 7 天使用次数挑选自动常驻工具（只返回名字，开关在每次请求时再实时过滤） */
-export const pickAutoAlwaysOnTools = (
-  usage: Record<string, number>,
-  availableNames: Set<string>,
-  limit = AUTO_TOOL_LIMIT,
-  minUses = AUTO_TOOL_MIN_USES,
-) =>
+export const pickAutoAlwaysOnTools = (usage: Record<string, number>, availableNames: Set<string>, limit = AUTO_TOOL_LIMIT, minUses = AUTO_TOOL_MIN_USES) =>
   Object.entries(usage)
-    .filter(
-      ([name, count]) =>
-        count >= minUses &&
-        name !== SEARCH_TOOL_NAME &&
-        !ALWAYS_ON_TOOL_NAMES.includes(name) &&
-        availableNames.has(name),
-    )
+    .filter(([name, count]) => count >= minUses && name !== SEARCH_TOOL_NAME && !ALWAYS_ON_TOOL_NAMES.includes(name) && availableNames.has(name))
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, limit)
     .map(([name]) => name);
 
 /** 是否计入使用次数：执行成功且不是 search_tools */
-export const shouldCountToolUsage = (name: string, result: any) =>
-  name !== SEARCH_TOOL_NAME &&
-  !(result && typeof result === "object" && result.ok === false);
+export const shouldCountToolUsage = (name: string, result: any) => name !== SEARCH_TOOL_NAME && !(result && typeof result === 'object' && result.ok === false);
 
 /**
  * 本轮发送给模型的 tools。
@@ -456,38 +342,25 @@ export const buildTurnTools = (options: {
 }) => {
   const allowed = options.allowedToolNames ?? null;
   const pass = (tool: any) => !allowed || allowed.has(getName(tool));
-  if (options.mode === "full") return options.availableTools.filter(pass);
-  const byName = new Map(
-    options.availableTools.filter(pass).map((tool) => [getName(tool), tool]),
-  );
-  const alwaysOn = [
-    ...new Set([...ALWAYS_ON_TOOL_NAMES, ...(options.autoToolNames ?? [])]),
-  ]
-    .filter((name) => byName.has(name))
-    .sort();
+  if (options.mode === 'full') return options.availableTools.filter(pass);
+  const byName = new Map(options.availableTools.filter(pass).map(tool => [getName(tool), tool]));
+  const alwaysOn = [...new Set([...ALWAYS_ON_TOOL_NAMES, ...(options.autoToolNames ?? [])])].filter(name => byName.has(name)).sort();
   const used = new Set(alwaysOn);
-  const loaded = [...(options.loadedToolNames ?? [])].filter((name) => {
+  const loaded = [...(options.loadedToolNames ?? [])].filter(name => {
     if (used.has(name) || !byName.has(name)) return false;
     used.add(name);
     return true;
   });
-  return [
-    searchToolDefinition,
-    ...[...alwaysOn, ...loaded].map((name) => byName.get(name)),
-  ];
+  return [searchToolDefinition, ...[...alwaysOn, ...loaded].map(name => byName.get(name))];
 };
 
 /** 只调用了 search_tools 的轮次不计入工具轮数上限 */
-export const countsTowardToolRound = (toolCalls: any[]) =>
-  toolCalls.some(
-    (call) => String(call?.function?.name ?? "") !== SEARCH_TOOL_NAME,
-  );
+export const countsTowardToolRound = (toolCalls: any[]) => toolCalls.some(call => String(call?.function?.name ?? '') !== SEARCH_TOOL_NAME);
 
 /** 达到轮数上限后，强制模型给出收尾回复 */
 export const buildForcedFinalParams = (params: any) => {
   const next = { ...params };
-  if (next.tools?.length || next.builtinTools?.length)
-    next.tool_choice = "none";
+  if (next.tools?.length || next.builtinTools?.length) next.tool_choice = 'none';
   else delete next.tool_choice;
   return next;
 };
@@ -521,22 +394,18 @@ export const createToolRoundGuard = (max = MAX_TOOL_ROUNDS) => {
       if (!message) return true;
       const content = message.content;
       const text =
-        typeof content === "string"
+        typeof content === 'string'
           ? content
           : Array.isArray(content)
-            ? content
-                .map((part: any) =>
-                  typeof part === "string" ? part : (part?.text ?? ""),
-                )
-                .join("")
-            : "";
+            ? content.map((part: any) => (typeof part === 'string' ? part : (part?.text ?? ''))).join('')
+            : '';
       res.choices[0].message = {
         ...message,
         tool_calls: undefined,
-        ...(text.trim() ? {} : { content: TOOL_ROUND_LIMIT_FALLBACK }),
+        ...(text.trim() ? {} : { content: TOOL_ROUND_LIMIT_FALLBACK })
       };
       return true;
-    },
+    }
   };
 };
 
@@ -554,21 +423,14 @@ export const createSearchToolRunner = (options: {
     if (calls > (options.limit ?? SEARCH_TOOL_LIMIT_PER_TURN)) {
       return { ok: false, error: SEARCH_LIMIT_MESSAGE };
     }
-    const result = searchTools(
-      options.allTools,
-      options.availableNames,
-      args?.query,
-      options.disabledNames,
-    );
+    const result = searchTools(options.allTools, options.availableNames, args?.query, options.disabledNames);
     for (const name of result.loadNames) options.loadedToolNames.add(name);
-    return result.mode === "list"
+    return result.mode === 'list'
       ? { ok: true, tools: result.tools }
       : {
           ok: true,
           tools: result.tools,
-          tip: result.tools.length
-            ? "可用工具已加载，下一步可直接调用"
-            : "未找到匹配工具，可换个说法或用「全部」列出所有工具",
+          tip: result.tools.length ? '可用工具已加载，下一步可直接调用' : '未找到匹配工具，可换个说法或用「全部」列出所有工具'
         };
   };
 };
@@ -576,17 +438,9 @@ export const createSearchToolRunner = (options: {
 /** 会话级存储接口（由 redisClient 实现），便于 capi/res 两条请求路径共用并在测试中替换 */
 export interface TurnToolStore {
   getLoadedToolNames(guid: string): Promise<string[]>;
-  setLoadedToolNames(
-    guid: string,
-    names: string[],
-    ttlSeconds: number,
-  ): Promise<void>;
+  setLoadedToolNames(guid: string, names: string[], ttlSeconds: number): Promise<void>;
   getAutoToolNames(guid: string): Promise<string[] | null>;
-  setAutoToolNames(
-    guid: string,
-    names: string[],
-    ttlSeconds: number,
-  ): Promise<void>;
+  setAutoToolNames(guid: string, names: string[], ttlSeconds: number): Promise<void>;
   getToolUsage(guid: string, days?: number): Promise<Record<string, number>>;
   incrementToolUsage(guid: string, toolName: string): Promise<void>;
 }
@@ -607,42 +461,29 @@ export const createTurnToolState = async (options: {
 }) => {
   const { guid, store } = options;
   const allowed = options.allowedToolNames ?? null;
-  const isDynamic = options.mode !== "full";
-  const loadedToolNames = new Set<string>(
-    isDynamic ? await store.getLoadedToolNames(guid) : [],
-  );
-  const availableNames = new Set<string>(
-    options.availableTools
-      .map(getName)
-      .filter((name) => name && (!allowed || allowed.has(name))),
-  );
+  const isDynamic = options.mode !== 'full';
+  const loadedToolNames = new Set<string>(isDynamic ? await store.getLoadedToolNames(guid) : []);
+  const availableNames = new Set<string>(options.availableTools.map(getName).filter(name => name && (!allowed || allowed.has(name))));
   let autoToolNames: string[] = [];
-  if (isDynamic && options.toolSwitch === "1") {
+  if (isDynamic && options.toolSwitch === '1') {
     const cached = await store.getAutoToolNames(guid);
     if (cached) {
       autoToolNames = cached;
     } else {
-      autoToolNames = pickAutoAlwaysOnTools(
-        await store.getToolUsage(guid, TOOL_USAGE_DAYS),
-        availableNames,
-      );
+      autoToolNames = pickAutoAlwaysOnTools(await store.getToolUsage(guid, TOOL_USAGE_DAYS), availableNames);
       await store.setAutoToolNames(guid, autoToolNames, AUTO_TOOLS_TTL_SECONDS);
     }
   }
   const save = async () => {
     if (isDynamic && loadedToolNames.size > 0) {
-      await store.setLoadedToolNames(
-        guid,
-        [...loadedToolNames],
-        LOADED_TOOLS_TTL_SECONDS,
-      );
+      await store.setLoadedToolNames(guid, [...loadedToolNames], LOADED_TOOLS_TTL_SECONDS);
     }
   };
   const runner = createSearchToolRunner({
     allTools: options.allTools,
     availableNames,
     disabledNames: new Set(options.disabledToolNames ?? []),
-    loadedToolNames,
+    loadedToolNames
   });
   return {
     isDynamic,
@@ -657,7 +498,7 @@ export const createTurnToolState = async (options: {
         availableTools: options.availableTools,
         loadedToolNames,
         autoToolNames,
-        allowedToolNames: allowed,
+        allowedToolNames: allowed
       }),
     runSearchTools: async (args: any) => {
       const result = runner(args);
@@ -673,6 +514,6 @@ export const createTurnToolState = async (options: {
       if (shouldCountToolUsage(name, result)) {
         await store.incrementToolUsage(guid, name).catch(() => undefined);
       }
-    },
+    }
   };
 };
