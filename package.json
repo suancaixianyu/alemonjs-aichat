@@ -20,7 +20,6 @@
     "release": "npx --yes --package=alemonjs@2.1.154 alemonc publish --no-tag",
     "dev": "lvy app.ts",
     "start": "npx pm2 startOrRestart pm2.config.cjs",
-    "view": "lvy app.ts --view",
     "typecheck": "tsc6 --noEmit",
     "test": "npm run build && node --experimental-test-module-mocks --test --test-concurrency=2 --test-force-exit tests/*.test.mjs && node --import tsx --test tests/*.test.ts",
     "eslint": "eslint src --fix",
@@ -64,6 +63,9 @@
     "registry": "https://registry.npmjs.org",
     "access": "public"
   },
+  "peerDependencies": {
+    "alemonjs": "^2.2.0"
+  },
   "dependencies": {
     "@ai-sdk/xai": "^3.0.60",
     "@alemonjs/bubble": "^2.1.16",
@@ -72,10 +74,7 @@
     "@aws-sdk/client-s3": "^3.975.0",
     "@aws-sdk/s3-request-presigner": "^3.975.0",
     "@google/genai": "3.6.1",
-    "@huggingface/transformers": "3.8.1",
     "ai": "^6.0.105",
-    "better-sqlite3": "12.11.1",
-    "compromise": "14",
     "exceljs": "4.4.0",
     "https-proxy-agent": "^7.0.6",
     "jsxp": "^1.5.1",
@@ -84,7 +83,6 @@
     "koa-send": "^5.0.1",
     "koa-static": "^5.0.0",
     "mammoth": "1.13.0",
-    "mem0ai": "3.3.1",
     "mime-types": "^3.0.2",
     "node-fetch": "^3.3.2",
     "openai": "^6.34.0",
@@ -97,5 +95,5 @@
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   },
-  "gitHead": "307c9fc65663a39ad15b66d41f334fdd1d5a3f96"
+  "gitHead": "6b512f4bfad5765808f2c49d3a3c0b2924a7f484"
 }

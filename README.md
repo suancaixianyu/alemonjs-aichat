@@ -10,17 +10,14 @@
 
 安装或更新插件后重启机器人，在 AlemonX 的插件 Web 入口打开 Aichat。沿用当前配置页、聊天页和样式，支持原网页的群配置、各项开关、AI 切换/删除、模型与提示词切换、上下文长度、会话选择、流式聊天、清空聊天和图片显示。
 
-- 原有独立网页继续保留，但机器人启动时不再自动监听。主人发送 `#开启网页 8080`（或 `/开启网页 8080`）即可按指定端口启动；`#关闭网页` 关闭，`#网页状态` 查看状态。端口范围为 1–65535，不填时沿用本次运行中上次使用的端口，首次默认读取 `JSXP_PORT`、`PORT`，否则使用 8080。运行中需先关闭再换端口，端口占用会提示失败。
-- 也可在 AlemonX 配置页的“独立网页”区域填写端口并点击“开启独立网页”，同一区域提供状态和关闭按钮。开启后，独立页面地址为 `http://机器人地址:端口/panel/config` 和 `/panel/chat`，样式与功能保持原样。
 - AlemonX 使用框架的 Web 服务端口（`serverPort`）。作为插件加载时，入口为该服务下的 `/apps/alemonjs-aichat/`；作为主工程运行时为 `/app/`。入口会进入同一套管理页面。
-- 在 AlemonX 中，页面、表单、流式请求和图片都走当前插件的同源路径，不需要浏览器另连机器人的 `8080` 端口。两种入口使用相同业务逻辑和 Redis 数据。
-- 关闭独立网页不影响 AlemonX 入口。启停状态不持久化，重启机器人后保持关闭；不再需要通过 `AICHAT_PANEL_DISABLED` 禁止自动启动。开发命令 `npm run view` 仍会显式启动独立网页预览。
+- 在 AlemonX 中，页面、表单、流式请求和图片都走当前插件的同源路径，由框架统一认证。请先登录 ALemonJS 2.2.0 及以上版本的控制台。
 
 接入参考 [alemonjs-load-yunzai](https://github.com/yunzaijs/alemonjs-load-yunzai)：`package.json` 声明 `alemonjs.web.config.serverPort` 和 `alemonjs.web.root`，`src/index.ts` 的 `register()` 返回 `koaRouter`。本插件通过 `web/index.html` 进入服务端渲染页面，保留现有前端，不另建一套配置或聊天页面。
 
 开发时运行 `npm run build` 更新 `lib`，分发时同时保留 `web/` 目录（已加入 npm 发布白名单）。改动不会自动更新 AlemonX 中另一份已安装的插件，需将该安装目录更新到新版本并重启机器人。
 
-运行 `npm run test:panel-web` 可构建并检查独立入口及 AlemonJS 的主工程/插件挂载、全部表单操作、流式响应、图片和资源路径。测试使用 Node.js 24 的模块 mock 替换 Redis 与 AI 外部依赖，不会修改真实数据或调用付费模型；实际 AlemonX 界面和真实 AI 服务仍需在对应运行环境中联调。
+运行 `npm run test:panel-web` 可构建并检查框架认证及 ALemonJS 的主工程/插件挂载、全部表单操作、流式响应、图片和资源路径。测试使用 Node.js 24 的模块 mock 替换 Redis 与 AI 外部依赖，不会修改真实数据或调用付费模型；实际 AlemonX 界面和真实 AI 服务仍需在对应运行环境中联调。
 
 ### 作为私有包安装
 
@@ -51,7 +48,7 @@ NapCat 在 Docker 中、机器人在宿主机或另一容器时，NapCat 的“�
 
 ```yaml
 app:
-  - "alemonjs-aichat"
+  - 'alemonjs-aichat'
 ```
 
 #### 配置 Redis
@@ -64,11 +61,11 @@ Aichat 通过 `@alemonjs/db` 使用 AlemonJS 的全局 Redis 连接，请在全�
 db:
   redis:
     # host默认 127.0.0.1
-    host: "127.0.0.1"
+    host: '127.0.0.1'
     # 端口号默认 6379
     port: 6379
     # 无密码则留空或者不写, 默认无密码
-    password: ""
+    password: ''
     # Redis 数据库编号默认 0
     db: 0
 ```
@@ -82,7 +79,7 @@ db:
 
 ```yaml
 # 代理默认可不填
-httpProxy: "http://127.0.0.1:7897"
+httpProxy: 'http://127.0.0.1:7897'
 ```
 
 ai修图依赖于xai, 需要使用该功能必须添加一个grok模型, 在启动机器人后, 使用以下指令添加
@@ -104,7 +101,7 @@ Node.js 默认不会自动使用系统代理。如需通过 Clash 等本地代�
 ```yaml
 aiChat:
   localBrowser:
-    channel: "msedge" # 可选：msedge 或 chrome
+    channel: 'msedge' # 可选：msedge 或 chrome
     headless: true
     # executablePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 ```
@@ -211,13 +208,13 @@ CLI 的多轮执行依据 [OpenAI 官方的会话续接说明](https://learn.cha
 
 ### 帮助菜单
 
-发送 `#帮助`、`#ai帮助`、`/帮助` 或 `#菜单` 查看分类首页。选择分类后一次显示该分类的全部指令。
+发送 `#ai帮助`、`/帮助` 或 `#菜单` 查看分类首页。首页仅展示 8 个功能分类和常用指令；分类详情每页最多显示 8 条指令。
 
 - `/帮助 聊天`：查看日常聊天指令。
 - `/帮助 配置`：查看 AI 模型、接口和识图设置。
 - `/帮助 提示词`、`/帮助 画图`、`/帮助 语音`：查看对应功能。
 - `/帮助 工具`、`/帮助 会话`、`/帮助 管理`：查看工具、第三方会话和管理指令。
-- `#帮助1` 或 `/帮助 1`：按首页分类编号进入。
+- `/帮助 1`：按首页分类编号进入；`/帮助 聊天 2`：查看该分类第二页。
 - `/帮助` 或 `/帮助 首页`：返回首页。
 
 `/` 和 `#` 前缀均可使用，原有 `ai帮助`、`ai菜单`、`指令`、`功能` 入口也支持分类和页码。
@@ -264,19 +261,3 @@ Gemini Hydrogen
 ## 内置 NapCat 技能
 
 插件自带 `skills/napcat/`（OneBot HTTP）。加载技能详情时会把 `{{NAPCAT_BASE_URL}}` / `{{NAPCAT_TOKEN}}` 替换为运行时值：Token 读 `onebot.token`；Base 读 `aiChat.napcatHttpBase` 或环境变量 `NAPCAT_BASE_URL`，默认 `http://127.0.0.1:3005`。不要把公网 IP 或密钥写进技能文件。
-
-
-## Mem0 本地记忆
-
-安装更新后的依赖并启动机器人即可。使用 Mem0 OSS 的 MemoryVectorStore 和本地 SQLite，无需新服务或 Mem0 API Key。Redis 仍保存原文并处理原子追加。Mem0 负责向量存储和语义检索，项目通过现有 AI 接口自动整理个人长期记忆，聊天归档保留原文。
-
-- 首次启动会下载 Xenova/bge-small-zh-v1.5 的量化模型，在本机生成向量。离线部署可预先复制启动目录下的 `data/mem0/models/`，并设置 `AICHAT_MEMORY_OFFLINE=1`。模型或 SQLite 加载失败时继续使用 Redis，下次启动重试。
-- 启动时后台分页扫描用户长期记忆、摘要、摘要详情和完整归档，按原文指纹跳过未变化的记录。日志中 `checked` 为成功核对的键数（含未变化项），`failed` 为失败数。日常变更异步同步，检索时核对 Redis 原文版本。
-- 个人记忆按用户检索，聊天归档优先当前会话，不足时补充其他会话。其他会话的内容可能进入当前回复的模型上下文。
-- `data/mem0/bge-zh.sqlite` 包含明文记忆，仅授予机器人运行账号访问权限。备份时保留 Redis 数据。更换 Redis 数据源时请使用独立的运行目录。
-
-### 自动整理个人记忆
-
-启动时用全局默认模型分批整理旧记录。没有全局模型时，等该用户在已配置模型的会话中读取记忆时重试。新增记录使用当前会话模型，缺少配置时回退到全局模型。复用现有代理设置，不启用工具。**相关记录会发送给该模型服务，可能产生额外费用**。`AICHAT_MEMORY_OFFLINE` 仅控制本地向量模型下载。
-
-相同文本直接去重，模型负责识别同义、互补和明确更正的信息。长记忆追加时优先检索相关旧记录，分批处理可能漏掉跨批次的重复项。读取和搜索使用整理版，原文版本不匹配、模型不可用或响应格式异常时回退到 Redis 原文。已成功整理且未变更的记录不会重复请求。
