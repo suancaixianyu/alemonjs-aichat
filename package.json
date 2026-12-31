@@ -1,42 +1,55 @@
 {
   "name": "alemonjs-aichat",
-  "version": "1.0.130",
+  "version": "1.0.131",
   "description": "alemonjs-aichat",
   "author": "suancaixianyu",
   "license": "MIT",
-  "main": "lib/index.js",
   "type": "module",
+  "main": "lib/index.js",
+  "files": [
+    "lib",
+    "web",
+    "skills",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./lib/index.js",
+    "./package": "./package.json"
+  },
   "scripts": {
-    "dev": "npx lvy dev",
+    "dev": "lvy app.ts",
+    "start": "npx pm2 startOrRestart pm2.config.cjs",
+    "view": "lvy app.ts --view",
+    "typecheck": "tsc6 --noEmit",
+    "test": "npm run build && node --experimental-test-module-mocks --test --test-concurrency=2 --test-force-exit tests/*.test.mjs && node --import tsx --test tests/*.test.ts",
+    "eslint": "eslint src --fix",
+    "lint": "eslint src",
+    "format": "prettier --write src app.ts",
+    "check-format": "prettier --check src app.ts",
+    "precommit": "lint-staged",
     "test:file": "npm run build && node --experimental-test-module-mocks --test tests/file-message.test.mjs tests/send-chat-file.test.mjs tests/document-reader.test.mjs",
     "test:panel-web": "npm run build && node --experimental-test-module-mocks --test tests/panel-web.test.mjs",
     "test:speech": "npm run build && node --experimental-test-module-mocks --test tests/speech.test.mjs tests/speech-config.test.mjs",
-    "test:xianyu-game": "npm run build && node tests/xianyu-game-tool.test.mjs",
+    "test:xianyu-game": "npm run build && node --experimental-test-module-mocks --test --test-force-exit tests/xianyu-game-tool.test.mjs",
     "test:tool-search": "npm run build && node --experimental-test-module-mocks --test --test-force-exit tests/tool-search.test.mjs",
     "test:codex": "npm run build && node --experimental-test-module-mocks --test tests/codex.test.mjs tests/codex-sessions.test.mjs",
     "test:context": "npm run build && node --experimental-test-module-mocks --test tests/chat-context.test.mjs",
     "test:gemini": "npm run build && node --experimental-test-module-mocks --test tests/gemini.test.mjs tests/gemini-add-ai.test.mjs",
     "review": "npx alemonc start",
-    "view": "npx lvy dev --view",
-    "img": "tsx watch --import lvyjs/register app.ts --jsxp",
-    "start": "npx pm2 startOrRestart pm2.config.cjs",
+    "img": "lvy app.ts --jsxp",
     "stop": "npx pm2 stop pm2.config.cjs",
     "delete": "npx pm2 delete pm2.config.cjs",
-    "update": "npm publish"
+    "update": "alemonc update",
+    "test:cards": "npm run build && node --test --test-force-exit tests/cards.test.mjs"
   },
-  "export": {
-    ".": "./lib/index.js",
-    "./package": "./package.json",
-    "./desktop": "./lib/desktop.js"
-  },
-  "exports": {
-    ".": "./lib/index.js",
-    "./package": "./package.json",
-    "./desktop": "./lib/desktop.js"
-  },
-  "publishConfig": {
-    "registry": "https://registry.npmjs.org",
-    "access": "public"
+  "lint-staged": {
+    "*.{js,ts,tsx}": [
+      "prettier --write",
+      "eslint --fix --max-warnings=0 --no-warn-ignored"
+    ],
+    "*.{json,md,yml,yaml,css,scss,html}": [
+      "prettier --write"
+    ]
   },
   "alemonjs": {
     "web": {
@@ -44,161 +57,24 @@
         "serverPort": true
       },
       "root": "web"
-    },
-    "config": [
-      {
-        "description": "内置 AI 配置",
-        "name": "ai",
-        "required": false,
-        "type": "object",
-        "config": [
-          {
-            "description": "AI 名称",
-            "name": "name",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "接口地址，支持 OpenAI 兼容 Completions/Responses 与 Gemini Interactions API",
-            "name": "host",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "API Key",
-            "name": "key",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "模型名称",
-            "name": "model",
-            "required": true,
-            "type": "string"
-          }
-        ]
-      },
-      {
-        "description": "xAI 图片服务的代理地址",
-        "name": "xaiImgProxy",
-        "required": false,
-        "type": "string"
-      },
-      {
-        "description": "OpenAI 请求使用的本地 HTTP(S) 代理地址",
-        "name": "httpProxy",
-        "required": false,
-        "type": "string"
-      },
-      {
-        "description": "百度内容审核",
-        "name": "baidu",
-        "required": false,
-        "type": "object",
-        "config": [
-          {
-            "description": "百度 API Key",
-            "name": "ak",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "description": "百度 Secret Key",
-            "name": "sk",
-            "required": false,
-            "type": "string"
-          }
-        ]
-      },
-      {
-        "description": "额外技能目录",
-        "name": "skills_dir",
-        "required": false,
-        "type": "array<string>",
-        "default": [
-          "./skills"
-        ]
-      },
-      {
-        "description": "OpenCode 工具服务",
-        "name": "opencodeServer",
-        "required": false,
-        "type": "object",
-        "config": [
-          {
-            "description": "服务端口",
-            "name": "port",
-            "required": false,
-            "type": "number",
-            "default": 4096
-          },
-          {
-            "description": "监听地址",
-            "name": "hostname",
-            "required": false,
-            "type": "string",
-            "default": "127.0.0.1"
-          },
-          {
-            "description": "OpenCode 可执行文件路径",
-            "name": "binary",
-            "required": false,
-            "type": "string"
-          }
-        ]
-      },
-      {
-        "description": "Codex CLI 多轮任务工具",
-        "name": "codexTool",
-        "required": false,
-        "type": "object",
-        "config": [
-          {
-            "description": "Codex 可执行文件路径",
-            "name": "binary",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "description": "允许 Codex 操作的工作目录绝对路径；省略时使用当前聊天的 public/{guid}/",
-            "name": "projectPath",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "description": "覆盖 Codex 本机配置的默认模型",
-            "name": "model",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "description": "默认允许在工作目录内修改文件并自动审核；false 为只读",
-            "name": "autoApprove",
-            "required": false,
-            "type": "boolean",
-            "default": true
-          },
-          {
-            "description": "单次任务超时秒数，最大 1800",
-            "name": "timeoutSeconds",
-            "required": false,
-            "type": "number",
-            "default": 600
-          }
-        ]
-      }
-    ]
+    }
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "dependencies": {
     "@ai-sdk/xai": "^3.0.60",
-    "@alemonjs/db": "^0.0.21",
+    "@alemonjs/bubble": "^2.1.16",
+    "@alemonjs/db": "^0.0.28",
+    "@alemonjs/onebot": "2.1.24",
     "@aws-sdk/client-s3": "^3.975.0",
     "@aws-sdk/s3-request-presigner": "^3.975.0",
     "@google/genai": "3.6.1",
     "ai": "^6.0.105",
     "exceljs": "4.4.0",
     "https-proxy-agent": "^7.0.6",
-    "jsxp": "^1.4.0",
+    "jsxp": "^1.5.1",
     "koa": "^3.2.0",
     "koa-router": "^14.0.0",
     "koa-send": "^5.0.1",
@@ -216,5 +92,5 @@
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   },
-  "gitHead": "813bf0acaaba98d3b5a0eae70d7a25c5cfbad9ba"
+  "gitHead": "b9ad8c716e24126c19cf5510b6d6cfe636ebb33e"
 }
