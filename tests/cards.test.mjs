@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import Help from '../lib/image/conponent/help.js';
 import AiConfig from '../lib/image/conponent/AiConfig.js';
 import SystemStatus from '../lib/image/conponent/SystemStatus.js';
-import { getHelpView, helpGroups, HELP_PAGE_SIZE } from '../lib/utils/help-menu.js';
+import { getHelpView, helpGroups } from '../lib/utils/help-menu.js';
 
 test('帮助、配置和系统状态卡片使用 Shotium 输出可解码的 WebP', async t => {
   const picture = new Picture();
@@ -26,11 +26,9 @@ test('帮助、配置和系统状态卡片使用 Shotium 输出可解码的 WebP
 
   for (const scale of [0.8, 1, 1.2]) await render(Help, { view: getHelpView() }, 900, scale);
   for (const group of helpGroups) {
-    for (let page = 1; page <= Math.ceil(group.items.length / HELP_PAGE_SIZE); page++) {
-      const view = getHelpView(group.key + ' ' + page);
-      assert.equal(view.kind, 'category');
-      await render(Help, { view }, 900);
-    }
+    const view = getHelpView(group.key);
+    assert.equal(view.kind, 'category');
+    await render(Help, { view }, 900);
   }
   await render(AiConfig, {
     switch: true, tools: true, model: 'test', currentAI: '本地测试', prompt: '测试提示词',
