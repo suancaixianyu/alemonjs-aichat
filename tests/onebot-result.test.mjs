@@ -71,8 +71,8 @@ test("middleware 源码：onebot 登录路径不再用 botInfo[0] / 无法发送
     "utf8",
   );
   const onebotBlock = src.slice(
-    src.indexOf('if (event.Platform == "onebot")'),
-    src.indexOf('if (event.Platform == "scbbs")'),
+    src.search(/if \(event\.Platform == ['"]onebot['"]\)/),
+    src.search(/if \(event\.Platform == ['"]scbbs['"]\)/),
   );
   assert.match(onebotBlock, /normalizeLoginInfo/);
   assert.match(onebotBlock, /unwrapOneBotData/);
