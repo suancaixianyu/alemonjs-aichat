@@ -73,6 +73,24 @@ export const tools: ChatCompletionTool[] = [
   {
     type: "function",
     function: {
+      name: "SendChatCard",
+      description: "向当前 scbbs 群聊或私聊发送一张 SchubApp 卡片。post 分享帖子或资源帖，需 postId；profile 分享用户主页，需 userId；music 分享音乐，需 platform、songId 和 title。使用已确认的 ID 和资料，不要编造，成功后不要重复发送。",
+      parameters: { type: "object", required: ["kind"], additionalProperties: false, properties: {
+        kind: { type: "string", enum: ["post", "profile", "music"] },
+        postId: { type: "integer" }, title: { type: "string" }, summary: { type: "string" },
+        authorName: { type: "string" }, authorId: { type: "integer" },
+        postType: { type: "integer" }, plateName: { type: "string" },
+        userId: { type: "integer" }, nickname: { type: "string" },
+        avatar: { type: "string" }, signature: { type: "string" },
+        platform: { type: "string", enum: ["netease", "bilibili"] },
+        songId: { type: "string", description: "网易云歌曲数字 ID 或 B 站 BV 号" },
+        artist: { type: "string" }, cover: { type: "string" },
+      } },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "SendChatFile",
       description: "将文件作为附件发送到当前 scbbs 群聊或私聊。url 发送已有 HTTP(S) 链接；filePath 上传当前会话 public/{guid}/ 内的文件（相对路径）；content 将文字保存成文件（必须提供 name）；attachmentId 转发当前会话已收到的附件。四种来源仅选一个，最大 50 MB。发送成功后不要重复发送或再输出下载链接。",
       parameters: { type: "object", properties: {
@@ -3593,6 +3611,13 @@ const normalizeMiniMaxTone = (tone: unknown): string[] => {
 };
 
 export const availableTools = {
+  SendChatCard: async (args: Record<string, unknown>) => {
+    try {
+      const { sendChatCard } = await import("./send-chat-message");
+      return await sendChatCard(args);
+    } catch (error) { return { ok: false, ...toToolError(error) }; }
+  },
+
   SendChatFile: async (args: import("./send-chat-file").SendChatFileArgs) => {
     try {
       const { sendChatFile } = await import("./send-chat-file");
@@ -3903,7 +3928,7 @@ export const availableTools = {
     };
   },
 
-  MemoryOperation: async ({ userID, operation, dataType, data }) => {
+  MemoryOperation: async ({ guid, userID, operation, dataType, data }) => {
     if (operation === "append") {
       if (dataType !== "user") {
         return "只有用户长期记忆支持追加写入";
@@ -3913,13 +3938,13 @@ export const availableTools = {
         return { success: false, error: "追加的记忆内容不能为空" };
       }
       const recordedAt = getMessageTimeString();
-      await redisClient.appendUserData(userID, `[${recordedAt}] ${memory}`);
+      await redisClient.appendUserData(userID, `[${recordedAt}] ${memory}`, guid);
       return { success: true, recordedAt };
     }
     if (operation === "set") {
       if (dataType === "user") {
         // 存储用户数据到redis, key为user:${userID}:data, value为data
-        await redisClient.setUserData(userID, data);
+        await redisClient.setUserData(userID, data, guid);
         return { success: true };
       }
       if (dataType === "chatHistory") {
@@ -3929,7 +3954,7 @@ export const availableTools = {
     if (operation === "get") {
       if (dataType === "user") {
         // 从redis获取用户数据, key为user:${userID}:data
-        const userData = await redisClient.getUserData(userID);
+        const userData = await redisClient.getUserData(userID, guid);
         return { success: true, data: userData };
       }
       if (dataType === "chatHistory") {

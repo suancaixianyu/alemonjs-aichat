@@ -9,13 +9,11 @@ import {
   commonHelpItems,
   helpCategoryCommand,
   helpGroups,
-  HELP_PAGE_SIZE,
+  HELP_HOME_HINT,
   type HelpView,
 } from "@src/utils/help-menu";
 
 type MenuView = Exclude<HelpView, { kind: "error" }>;
-const pageLink = (category: string, page = 1) =>
-  `?category=${encodeURIComponent(category)}&page=${page}`;
 
 export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
   const isHome = view.kind === "home";
@@ -58,8 +56,8 @@ export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
             </p>
             <div className="mt-4 text-base text-[#90cdfd]">
               {isHome
-                ? "发送 /帮助 分类，或用 #帮助1 2 查看第 1 类第 2 页"
-                : `第 ${view.page} / ${view.pageCount} 页 · 共 ${view.group.items.length} 条指令`}
+                ? HELP_HOME_HINT
+                : `共 ${view.items.length} 条指令`}
             </div>
           </header>
 
@@ -69,7 +67,7 @@ export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
                 {helpGroups.map((group, index) => (
                   <a
                     key={group.id}
-                    href={pageLink(group.key)}
+                    href={`?category=${encodeURIComponent(group.key)}`}
                     className="rounded-xl border border-white/15 p-4 block"
                     style={{ backgroundColor: "#243655e8", color: "inherit", textDecoration: "none" }}
                   >
@@ -103,7 +101,7 @@ export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
                 {view.items.map((item, index) => (
                   <div key={item.cmd} className="rounded-xl border border-white/15 p-4" style={{ backgroundColor: "#243655e8" }}>
                     <div className="flex gap-3 items-start">
-                      <span className="text-sm text-[#bac5f0] pt-1">{String((view.page - 1) * HELP_PAGE_SIZE + index + 1).padStart(2, "0")}</span>
+                      <span className="text-sm text-[#bac5f0] pt-1">{String(index + 1).padStart(2, "0")}</span>
                       <div className="min-w-0">
                         <div className="text-[22px] leading-8 font-bold text-[#90cdfd] break-words">{item.cmd}</div>
                         <p className="mt-2 text-lg leading-7 text-[#d4dcf7] break-words">{item.desc}</p>
@@ -113,16 +111,6 @@ export default function Help({ view = { kind: "home" } }: { view?: MenuView }) {
                 ))}
               </section>
               <nav className="mt-5 flex flex-wrap gap-3">
-                {view.page > 1 && (
-                  <a href={pageLink(view.group.key, view.page - 1)} className="rounded-xl bg-white/10 px-4 py-3 text-lg text-[#90cdfd]">
-                    上一页：{helpCategoryCommand(view.group, view.page - 1)}
-                  </a>
-                )}
-                {view.page < view.pageCount && (
-                  <a href={pageLink(view.group.key, view.page + 1)} className="rounded-xl bg-white/10 px-4 py-3 text-lg text-[#90cdfd]">
-                    下一页：{helpCategoryCommand(view.group, view.page + 1)}
-                  </a>
-                )}
                 <a href="?" className="rounded-xl bg-white/10 px-4 py-3 text-lg text-[#90cdfd]">返回首页：/帮助</a>
               </nav>
             </>

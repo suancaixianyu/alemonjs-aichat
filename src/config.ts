@@ -1,3 +1,4 @@
+import { readUserMemory, searchMemory, syncMemory } from "./local-memory";
 import { randomUUID } from "node:crypto";
 import { AI_PROVIDERS, type AIConfig } from "./types";
 import { redis } from "./redis";
@@ -1755,6 +1756,7 @@ class db {
       this.getArchiveRecordKey(guid, id),
       storedRecord.serialized,
     );
+    syncMemory(this.getArchiveRecordKey(guid, id));
 
     return storedRecord.record;
   }
@@ -2370,6 +2372,7 @@ class db {
       `ai:summary:${guid}:${id}`,
       this.trimText(summary, ARCHIVED_CHAT_SUMMARY_MAX_LENGTH),
     );
+    syncMemory(`ai:summary:${guid}:${id}`);
   }
   /** 获取摘要 */
   async getSummary(guid: string, id: string): Promise<string | null> {
@@ -2393,7 +2396,9 @@ class db {
 
   /** 删除摘要 */
   async deleteSummary(guid: string, id: string): Promise<number> {
-    return await this.redis.del(`ai:summary:${guid}:${id}`);
+    const deleted = await this.redis.del(`ai:summary:${guid}:${id}`);
+    syncMemory(`ai:summary:${guid}:${id}`);
+    return deleted;
   }
   /** 存储摘要中的详细内容 */
   async setSummaryDetail(
@@ -2405,6 +2410,7 @@ class db {
       `ai:summary_detail:${guid}:${id}`,
       this.trimText(detail, ARCHIVED_CHAT_DETAIL_MAX_LENGTH),
     );
+    syncMemory(`ai:summary_detail:${guid}:${id}`);
   }
   /** 获取摘要中的详细内容 */
   async getSummaryDetail(guid: string, id: string): Promise<string | null> {
@@ -2412,7 +2418,9 @@ class db {
   }
   /** 删除摘要中的详细内容 */
   async deleteSummaryDetail(guid: string, id: string): Promise<number> {
-    return await this.redis.del(`ai:summary_detail:${guid}:${id}`);
+    const deleted = await this.redis.del(`ai:summary_detail:${guid}:${id}`);
+    syncMemory(`ai:summary_detail:${guid}:${id}`);
+    return deleted;
   }
 
   /** 获取完整归档记录 */
@@ -2501,10 +2509,25 @@ class db {
     }
 
     const records = await this.listArchivedChatRecords(options?.guid, 200);
+    const semantic = new Map<string, number>();
+    const existing = new Set(records.map(record => record.guid + ":" + record.id));
+    for (const hit of await searchMemory(normalized, "archive", options?.guid)) {
+      const ref = hit.key.replace(/^ai:(summary|summary_detail|memory:chat):/, "");
+      const split = ref.lastIndexOf(":");
+      if (split < 1 || semantic.has(ref)) continue;
+      const guid = ref.slice(0, split);
+      const id = ref.slice(split + 1);
+      if (options?.guid && options.guid !== guid) continue;
+      semantic.set(ref, hit.score * 10);
+      if (!existing.has(ref)) {
+        const record = await this.getArchivedChatRecord(guid, id);
+        if (record) records.push(record);
+      }
+    }
     return records
       .map((record) => ({
         ...record,
-        score: this.scoreArchivedChatRecord(record, normalized),
+        score: this.scoreArchivedChatRecord(record, normalized) + (semantic.get(record.guid + ":" + record.id) || 0),
       }))
       .filter((record) => record.score > 0)
       .sort((a, b) => {
@@ -2524,10 +2547,20 @@ class db {
     limit = 3,
   ): Promise<string> {
     const blocks: string[] = [];
-    const userMemory = userKey ? await this.getUserData(userKey) : null;
+    const userMemory = userKey ? await this.getUserData(userKey, guid) : null;
     if (userMemory) {
+      const latest = this.trimLatestText(userMemory, 2000);
+      if (userMemory.length > 2000) {
+        const relevant = new Set<string>();
+        for (const hit of await searchMemory(query, "user", userKey)) {
+          const text = hit.data.trim();
+          if (text && !latest.includes(text) && userMemory.includes(text)) relevant.add(text);
+          if (relevant.size >= 4) break;
+        }
+        if (relevant.size) blocks.push("相关早期用户记忆：\n" + [...relevant].join("\n"));
+      }
       blocks.push(
-        `用户长期记忆（优先展示最近记录）:\n${this.trimLatestText(userMemory, 2000)}`,
+        `用户长期记忆（优先展示最近记录）:\n${latest}`,
       );
     }
 
@@ -2594,11 +2627,12 @@ class db {
   }
 
   /** 存储用户数据 */
-  async setUserData(userKey: string, value: string): Promise<void> {
+  async setUserData(userKey: string, value: string, guid?: string): Promise<void> {
     await this.redis.set(`ai:user:${userKey}`, value);
+    syncMemory(`ai:user:${userKey}`, guid);
   }
   /** 原子追加用户长期记忆，避免模型重写时删减已有内容 */
-  async appendUserData(userKey: string, value: string): Promise<void> {
+  async appendUserData(userKey: string, value: string, guid?: string): Promise<void> {
     await this.redis.eval(
       `
       local current = redis.call("GET", KEYS[1])
@@ -2613,14 +2647,17 @@ class db {
       `ai:user:${userKey}`,
       value,
     );
+    syncMemory(`ai:user:${userKey}`, guid);
   }
   /** 获取用户数据 */
-  async getUserData(userKey: string): Promise<string | null> {
-    return await this.redis.get(`ai:user:${userKey}`);
+  async getUserData(userKey: string, guid?: string): Promise<string | null> {
+    return readUserMemory(userKey, await this.redis.get(`ai:user:${userKey}`), guid);
   }
   /** 删除用户数据 */
   async deleteUserData(userKey: string): Promise<number> {
-    return await this.redis.del(`ai:user:${userKey}`);
+    const deleted = await this.redis.del(`ai:user:${userKey}`);
+    syncMemory(`ai:user:${userKey}`);
+    return deleted;
   }
 
   /** 设置会话id */

@@ -13,7 +13,7 @@ after(async () => {
 const sends = [];
 let response = [{ code: 2000, data: { code: 200, data: { id: 123 } } }];
 mock.module("alemonjs", { namedExports: {
-  useClient: (event) => [{ sendFileMessage: async (options) => { sends.push({ event, options }); return response; } }],
+  useClient: (event) => [{ sendCardMessage: async (options) => { sends.push({ event, options }); return response; }, sendFileMessage: async (options) => { sends.push({ event, options }); return response; } }],
   ResultCode: { Ok: 2000 },
 } });
 mock.module(new URL("../lib/api/fileMessage.js", import.meta.url).href, { namedExports: {
@@ -55,4 +55,16 @@ test("没有发送来源、多个来源、无效 URL 和平台警告都不能误
     response = failed;
     await assert.rejects(sendChatFile({ content: "abc", name: "a.txt", attachmentEvent: event }, resolve));
   }
+});
+
+test("卡片只允许发送到事件会话，拒绝失败回执", async () => {
+  const { sendChatCard } = await import("../lib/api/send-chat-message.js");
+  const args = { kind: "profile", userId: 8, scope: "private", targetId: 99,
+    attachmentEvent: { ...event, name: "message.create", ChannelId: "42" } };
+  response = [{ code: 2000, data: { code: 200, data: { id: 456 } } }];
+  assert.equal((await sendChatCard(args)).messageId, "456");
+  assert.deepEqual(sends.at(-1).options, { kind: "profile", userId: 8, scope: "group", targetId: "42" });
+  response = [{ code: 2000, data: { code: 403 } }];
+  await assert.rejects(sendChatCard(args));
+  await assert.rejects(sendChatCard({ ...args, attachmentEvent: null }));
 });

@@ -1,4 +1,5 @@
-import { useClient, ResultCode } from "alemonjs";
+import { chatTarget, confirmedMessage } from "./send-chat-message";
+import { useClient } from "alemonjs";
 import { attachmentScope, loadAttachment } from "./attachment-store";
 import { fetchFileBuffer } from "./fileMessage";
 
@@ -36,26 +37,11 @@ export const sendChatFile = async (args: SendChatFileArgs, resolveLocalPath: (fi
     if (!["http:", "https:"].includes(url.protocol)) throw new Error("文件链接必须是 HTTP(S) 地址");
     source = args.url!;
   }
-  const isPrivate = event.name === "private.message.create" || event.Name === "private.message.create" || event.IsPrivate === true;
-  const targetId = isPrivate ? event.UserId : event.ChannelId || event.GuildId || event.SpaceId;
-  if (!targetId) throw new Error("当前会话没有有效发送目标");
+  const target = chatTarget(event);
   const [client] = useClient<{ sendFileMessage: (options: Record<string, unknown>) => Promise<unknown> }>(event);
-  const result = await client.sendFileMessage({ scope: isPrivate ? "private" : "group", targetId,
+  const result = await client.sendFileMessage({ ...target,
     source, name, mimeType, text: args.text });
-  let body: any = result;
-  // CBP Result -> 后端 envelope，逐层检查，Warn/Fail 都不得当作发送成功。
-  for (let depth = 0; depth < 6; depth++) {
-    if (Array.isArray(body)) {
-      if (body.length !== 1) throw new Error("平台未确认文件发送成功");
-      body = body[0]; continue;
-    }
-    if (body && typeof body === "object" && "code" in body) {
-      if (![ResultCode.Ok, 200].includes(body.code)) throw new Error("平台拒绝或不支持文件发送");
-      body = body.data; continue;
-    }
-    break;
-  }
-  if (!body?.id) throw new Error("平台没有返回文件消息 ID，无法确认发送成功");
+  const body = confirmedMessage(result);
   return { ok: true, messageId: String(body.id), name: name || body.content?.find((item: any) => item.type === "file")?.data?.name,
     hint: "文件已发送到当前会话，不要重复发送或再次输出文件链接。" };
 };

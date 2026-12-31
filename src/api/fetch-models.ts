@@ -2,7 +2,7 @@ import { getOpenAIProxyFetch } from "./openaiProxy";
 import { resolveGeminiModelsUrl } from "./gemini";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-const DEFAULT_DISPLAY_LIMIT = 40;
+const DEFAULT_DISPLAY_LIMIT = 10;
 
 /** OpenAI 列表里常见非对话模型，与 add-ai 过滤规则一致 */
 const OPENAI_NON_CHAT_KEYWORDS = [
@@ -63,6 +63,8 @@ export type FetchProviderModelsOptions = {
   httpProxy?: string;
   useProxy?: boolean;
   timeoutMs?: number;
+  /** 可选输出，供列表展示排序使用，保留模型原编号。 */
+  createdAt?: Map<string, number>;
   /** 传入自定义 fetch（测试用） */
   fetchImpl?: typeof fetch;
 };
@@ -106,7 +108,7 @@ export const fetchProviderModels = async (
       throw new Error(`HTTP ${response.status}`);
     }
     const body = (await response.json()) as {
-      data?: Array<{ id?: unknown; name?: unknown }>;
+      data?: Array<{ id?: unknown; name?: unknown; created?: unknown }>;
       models?: Array<{ id?: unknown; name?: unknown }>;
     };
     const source =
@@ -119,9 +121,13 @@ export const fetchProviderModels = async (
             : typeof item?.id === "string"
               ? item.id
               : "";
-        return provider === "gemini"
+        const id = provider === "gemini"
           ? raw.trim().replace(/^models\//, "")
           : raw.trim();
+        if (id && item && "created" in item && typeof item.created === "number") {
+          options.createdAt?.set(id, item.created);
+        }
+        return id;
       })
       .filter(Boolean)
       .filter((model) => provider !== "openai" || isOpenAIChatModel(model));
@@ -131,24 +137,36 @@ export const fetchProviderModels = async (
   }
 };
 
-/** 格式化展示：按字母序已排好；超过 limit 截断并注明总数 */
 export const formatModelListMessage = (
   models: string[],
-  options?: { limit?: number; title?: string },
+  options?: { limit?: number; title?: string; page?: number; createdAt?: ReadonlyMap<string, number> },
 ): string => {
   const limit = options?.limit ?? DEFAULT_DISPLAY_LIMIT;
   const title = options?.title ?? "可用模型";
   const total = models.length;
   if (total === 0) return "";
 
-  const shown = models.slice(0, limit);
+  const pages = Math.ceil(total / limit);
+  const page = options?.page ?? 1;
+  if (!Number.isInteger(page) || page < 1 || page > pages) {
+    return `页码超出范围，请输入 1 到 ${pages}，例如 #模型列表 1`;
+  }
+  const start = (page - 1) * limit;
+  const shown = models
+    .map((model, index) => ({
+      model,
+      number: index + 1,
+      created: options?.createdAt?.get(model) ?? 0,
+    }))
+    .sort((a, b) => b.created - a.created || b.number - a.number)
+    .slice(start, start + limit);
   const lines = [
     `${title}：`,
-    ...shown.map((model, index) => `${index + 1}. ${model}`),
+    ...shown.map(({ model, number }) => `${number}. ${model}`),
+    "",
+    `第 ${page}/${pages} 页，共 ${total} 个`,
   ];
-  if (total > limit) {
-    lines.push("", `共 ${total} 个，已显示前 ${limit} 个`);
-  }
+  if (page < pages) lines.push(`下一页：#模型列表 ${page + 1}`);
   return lines.join("\n");
 };
 

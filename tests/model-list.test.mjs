@@ -40,14 +40,11 @@ test("host normalization: strip trailing slash; keep single /v1", () => {
   );
 });
 
-test("formatModelListMessage sorts caller list and truncates over 40", () => {
-  const many = Array.from({ length: 45 }, (_, i) => `m${String(i).padStart(2, "0")}`);
-  const text = formatModelListMessage(many, { title: "当前配置可用模型" });
-  assert.match(text, /^当前配置可用模型：/);
-  assert.match(text, /1\. m00/);
-  assert.match(text, new RegExp(`${MODEL_LIST_DISPLAY_LIMIT}\\. m39`));
-  assert.doesNotMatch(text, /m40/);
-  assert.match(text, /共 45 个，已显示前 40 个/);
+test("模型列表按创建时间倒序，缺失时间按原编号倒序", () => {
+  const models = ["a", "b", "c", "d"];
+  const createdAt = new Map([["a", 20], ["b", 10]]);
+  assert.match(formatModelListMessage(models, { createdAt }), /1\. a\n2\. b\n4\. d\n3\. c/);
+  assert.equal(MODEL_LIST_DISPLAY_LIMIT, 10);
 });
 
 test("fetchProviderModels uses session host (not provider preset) and sorts ids", async () => {
@@ -249,4 +246,19 @@ test("#模型列表 works in private chat", async () => {
   });
   await run("#模型列表", { name: "private.message.create" });
   assert.match(latestText(), /m1/);
+});
+
+test("模型列表翻页保留编号并提示越界", async () => {
+  configs.set("g1", { host: "https://p.example/v1", key: "sk" });
+  modelsResult = Array.from({ length: 11 }, (_, i) => "model" + i);
+  modelsError = null;
+  await run("#模型列表");
+  assert.match(latestText(), /11\. model10/);
+  assert.match(latestText(), /第 1\/2 页，共 11 个/);
+  assert.match(latestText(), /下一页：#模型列表 2/);
+  await run("/模型列表 2");
+  assert.match(latestText(), /1\. model0/);
+  assert.doesNotMatch(latestText(), /下一页|2\. model1/);
+  await run("#模型列表 3");
+  assert.match(latestText(), /页码超出范围/);
 });

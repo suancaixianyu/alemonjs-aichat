@@ -1,3 +1,5 @@
+import { reviewMemory } from './api/review-memory';
+import { startMemory } from './local-memory';
 import { redis } from './redis';
 import commands from './routes/commands';
 import middleware from './routes/middleware';
@@ -38,6 +40,11 @@ export default defineChildren({
         message: 'Redis连接失败, 大部分功能将无法使用',
         error: error.message
       });
+    });
+    void startMemory(redis, undefined, reviewMemory).then(({checked,failed}) => {
+      logger.info({message: "Mem0 本地记忆同步完成", checked, failed});
+    }).catch((error) => {
+      logger.error({message: "Mem0 初始化或迁移失败，保留 Redis 检索", error: error.message});
     });
     startScheduledAITaskScheduler();
   }

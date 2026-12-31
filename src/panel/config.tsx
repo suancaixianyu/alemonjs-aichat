@@ -306,8 +306,7 @@ export default defineConfig({
       element: Help,
       propsCall: (ctx?: any) => {
         const category = getPanelQueryText(ctx, "category");
-        const page = getPanelQueryText(ctx, "page");
-        const view = getHelpView(category ? `${category}${page ? ` ${page}` : ""}` : "");
+        const view = getHelpView(category);
         return { view: view.kind === "error" ? { kind: "home" as const } : view };
       },
     },

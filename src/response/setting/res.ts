@@ -623,7 +623,8 @@ export default onResponse(selects, async (e, next) => {
   }
 
   // 拉取当前会话所选 AI 配置的厂商模型列表（仅主人）
-  if (commands.modelList.test(e.msg)) {
+  const modelListMatch = e.msg.match(commands.modelList);
+  if (modelListMatch) {
     if (!e.IsMaster) {
       await message.send(format(Text("该指令仅主人可用")));
       return;
@@ -636,7 +637,9 @@ export default onResponse(selects, async (e, next) => {
       return;
     }
     try {
+      const createdAt = new Map<string, number>();
       const models = await fetchProviderModels({
+        createdAt,
         host,
         key,
         provider: config.provider,
@@ -649,6 +652,8 @@ export default onResponse(selects, async (e, next) => {
       }
       const body = formatModelListMessage(models, {
         title: "当前配置可用模型",
+        createdAt,
+        page: Number(modelListMatch[2] ?? 1),
       });
       await message.send(format(Text(body)));
     } catch {

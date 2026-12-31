@@ -50,6 +50,10 @@ export const searchToolDefinition = {
 /** 每个工具的中文别名与 20 字以内简介（手写，不要截断 description） */
 export const TOOL_META: Record<string, { summary: string; aliases: string[] }> =
   {
+    SendChatCard: {
+      summary: "发送帖子、名片或音乐卡片",
+      aliases: ["发卡片", "分享帖子", "资源卡片", "用户主页", "名片", "点歌", "音乐分享", "网易云", "哔哩哔哩"],
+    },
     SendChatFile: {
       summary: "发送文件到当前 scbbs 会话",
       aliases: ["发送文件", "发文件", "附件", "导出", "下载", "发送附件"],
