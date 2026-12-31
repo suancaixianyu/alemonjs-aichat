@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { mock } from "node:test";
@@ -44,7 +44,7 @@ test("RunCodex 新会话使用 JSONL、工作目录和安全写入参数", () =>
 });
 
 const createFakeCli = async (t, source) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "codex-session-test-"));
+  const directory = await mkdtemp(path.join(await realpath(tmpdir()), "codex-session-test-"));
   const binary = path.join(directory, "fake-codex.js");
   const previousBinary = process.env.CODEX_TOOL_BINARY;
   const previousConfig = config.codexTool;
@@ -56,7 +56,7 @@ const createFakeCli = async (t, source) => {
     else process.env.CODEX_TOOL_BINARY = previousBinary;
     if (previousConfig === undefined) delete config.codexTool;
     else config.codexTool = previousConfig;
-    assert.ok(path.resolve(directory).startsWith(path.resolve(tmpdir()) + path.sep));
+    assert.equal(path.dirname(directory), await realpath(tmpdir()));
     await rm(directory, { recursive: true, force: true });
   });
   return directory;

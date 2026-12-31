@@ -1,12 +1,12 @@
-import { spawn, execFile, type ChildProcess } from "child_process";
-import { createHash } from "node:crypto";
-import http from "node:http";
-import net from "node:net";
-import { Readable } from "node:stream";
-import fs from "fs";
-import path from "path";
-import { getAiChatConfigValue } from "../config/app";
-import type { AIConfig } from "../types";
+import { spawn, execFile, type ChildProcess } from 'child_process';
+import { createHash } from 'node:crypto';
+import http from 'node:http';
+import net from 'node:net';
+import { Readable } from 'node:stream';
+import fs from 'fs';
+import path from 'path';
+import { getAiChatConfigValue } from '../config/app';
+import type { AIConfig } from '../types';
 
 const value = getAiChatConfigValue();
 
@@ -23,13 +23,11 @@ type OpencodeServerConfig = {
 
 const getServerConfig = (): OpencodeServerConfig => {
   const cfg = (value as any)?.opencodeServer || {};
-  const port = Number(
-    cfg.port ?? process.env.OPENCODE_TOOL_SERVER_PORT ?? 4096,
-  );
+  const port = Number(cfg.port ?? process.env.OPENCODE_TOOL_SERVER_PORT ?? 4096);
   return {
     port: Number.isInteger(port) && port > 0 ? port : 4096,
-    hostname: String(cfg.hostname || "127.0.0.1"),
-    binary: cfg.binary ? String(cfg.binary) : undefined,
+    hostname: String(cfg.hostname || '127.0.0.1'),
+    binary: cfg.binary ? String(cfg.binary) : undefined
   };
 };
 
@@ -40,10 +38,10 @@ const truncateText = (text: string, max = MAX_OUTPUT_CHARS) => {
 };
 
 const stripAnsi = (text: string) =>
-  String(text || "").replace(
+  String(text || '').replace(
     // eslint-disable-next-line no-control-regex
     /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g,
-    "",
+    ''
   );
 
 let serverUrl: string | null = null;
@@ -62,11 +60,11 @@ const managedServerStarts = new Map<string, Promise<{ url: string }>>();
 const getFreePort = (hostname: string) =>
   new Promise<number>((resolve, reject) => {
     const server = net.createServer();
-    server.once("error", reject);
+    server.once('error', reject);
     server.listen(0, hostname, () => {
       const address = server.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      server.close((error) => (error ? reject(error) : resolve(port)));
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(error => (error ? reject(error) : resolve(port)));
     });
   });
 
@@ -75,7 +73,7 @@ const healthCheck = async (url: string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     const res = await fetch(`${url}/global/health`, {
-      signal: controller.signal,
+      signal: controller.signal
     });
     clearTimeout(timer);
     return res.ok;
@@ -88,70 +86,59 @@ const waitForHealth = async (url: string, timeoutMs: number) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await healthCheck(url)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise(resolve => setTimeout(resolve, 500));
   }
   return false;
 };
 
 const findExecutablePath = () =>
-  new Promise<string>((resolve) => {
-    execFile(
-      "where.exe",
-      ["opencode"],
-      { windowsHide: true },
-      (error, stdout) => {
-        if (error) return resolve("");
-        const lines = String(stdout)
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        for (const line of lines) {
-          if (/\.exe$/i.test(line)) return resolve(line);
-        }
-        for (const line of lines) {
-          if (/\.(cmd|bat)$/i.test(line)) {
-            try {
-              const content = fs.readFileSync(line, "utf-8");
-              const match = content.match(/"([^"]*opencode[^"]*\.exe)"\s/i);
-              if (match) {
-                const candidate = match[1].replace(
-                  /%dp0%/gi,
-                  path.dirname(line),
-                );
-                if (fs.existsSync(candidate)) return resolve(candidate);
-              }
-            } catch {
-              // ignore unreadable shim, continue scanning
+  new Promise<string>(resolve => {
+    execFile('where.exe', ['opencode'], { windowsHide: true }, (error, stdout) => {
+      if (error) return resolve('');
+      const lines = String(stdout)
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean);
+      for (const line of lines) {
+        if (/\.exe$/i.test(line)) return resolve(line);
+      }
+      for (const line of lines) {
+        if (/\.(cmd|bat)$/i.test(line)) {
+          try {
+            const content = fs.readFileSync(line, 'utf-8');
+            const match = content.match(/"([^"]*opencode[^"]*\.exe)"\s/i);
+            if (match) {
+              const candidate = match[1].replace(/%dp0%/gi, path.dirname(line));
+              if (fs.existsSync(candidate)) return resolve(candidate);
             }
+          } catch {
+            // ignore unreadable shim, continue scanning
           }
         }
-        return resolve(lines[0] || "");
-      },
-    );
+      }
+      return resolve(lines[0] || '');
+    });
   });
 
 const resolveBinary = async (): Promise<{ file: string; shell: boolean }> => {
   const configured = getServerConfig().binary;
   if (configured) return { file: configured, shell: false };
-  if (process.platform === "win32") {
+  if (process.platform === 'win32') {
     const exe = await findExecutablePath();
     if (exe) return { file: exe, shell: false };
-    return { file: "opencode.cmd", shell: true };
+    return { file: 'opencode.cmd', shell: true };
   }
-  return { file: "opencode", shell: false };
+  return { file: 'opencode', shell: false };
 };
 
 const startInheritedAIProxy = async (config: AIConfig) => {
   const upstreamBase = new URL(config.host);
-  const basePath = upstreamBase.pathname.replace(/\/$/, "");
+  const basePath = upstreamBase.pathname.replace(/\/$/, '');
   const server = http.createServer(async (incoming, outgoing) => {
     try {
-      const incomingUrl = new URL(incoming.url || "/", "http://127.0.0.1");
+      const incomingUrl = new URL(incoming.url || '/', 'http://127.0.0.1');
       const target = new URL(upstreamBase.origin);
-      target.pathname =
-        basePath && !incomingUrl.pathname.startsWith(basePath)
-          ? `${basePath}${incomingUrl.pathname}`
-          : incomingUrl.pathname;
+      target.pathname = basePath && !incomingUrl.pathname.startsWith(basePath) ? `${basePath}${incomingUrl.pathname}` : incomingUrl.pathname;
       target.search = incomingUrl.search;
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) {
@@ -159,29 +146,21 @@ const startInheritedAIProxy = async (config: AIConfig) => {
       }
       const headers = new Headers();
       for (const [name, value] of Object.entries(incoming.headers)) {
-        if (
-          value === undefined ||
-          /^(host|authorization|content-length)$/i.test(name)
-        ) {
+        if (value === undefined || /^(host|authorization|content-length)$/i.test(name)) {
           continue;
         }
-        headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+        headers.set(name, Array.isArray(value) ? value.join(', ') : value);
       }
-      headers.set("authorization", `Bearer ${config.key}`);
+      headers.set('authorization', `Bearer ${config.key}`);
       const body = chunks.length ? Buffer.concat(chunks) : undefined;
       const response = await fetch(target, {
-        method: incoming.method || "POST",
+        method: incoming.method || 'POST',
         headers,
-        body:
-          incoming.method === "GET" || incoming.method === "HEAD"
-            ? undefined
-            : body,
+        body: incoming.method === 'GET' || incoming.method === 'HEAD' ? undefined : body
       });
       outgoing.statusCode = response.status;
       response.headers.forEach((value, name) => {
-        if (
-          !/^(content-encoding|content-length|transfer-encoding)$/i.test(name)
-        ) {
+        if (!/^(content-encoding|content-length|transfer-encoding)$/i.test(name)) {
           outgoing.setHeader(name, value);
         }
       });
@@ -192,27 +171,27 @@ const startInheritedAIProxy = async (config: AIConfig) => {
       Readable.fromWeb(response.body as any).pipe(outgoing);
     } catch {
       if (!outgoing.headersSent) outgoing.statusCode = 502;
-      outgoing.end("上游 AI 请求失败");
+      outgoing.end('上游 AI 请求失败');
     }
   });
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
   });
   const address = server.address();
-  if (!address || typeof address === "string") {
+  if (!address || typeof address === 'string') {
     server.close();
-    throw new Error("无法分配 AI 配置代理端口");
+    throw new Error('无法分配 AI 配置代理端口');
   }
   return {
     baseURL: `http://127.0.0.1:${address.port}${basePath}`,
-    close: () => server.close(),
+    close: () => server.close()
   };
 };
 
 const buildInheritedConfig = (config: AIConfig, proxyBaseURL: string) => {
-  const providerID = "alemon-aichat";
-  const modelID = String(config.model || "").trim();
+  const providerID = 'alemon-aichat';
+  const modelID = String(config.model || '').trim();
   return {
     providerID,
     modelID,
@@ -220,54 +199,44 @@ const buildInheritedConfig = (config: AIConfig, proxyBaseURL: string) => {
       model: `${providerID}/${modelID}`,
       provider: {
         [providerID]: {
-          npm:
-            config.apiMode === "rapi"
-              ? "@ai-sdk/openai"
-              : "@ai-sdk/openai-compatible",
-          name: "AlemonJS Aichat",
+          npm: config.apiMode === 'rapi' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible',
+          name: 'AlemonJS Aichat',
           options: {
             baseURL: proxyBaseURL,
-            apiKey: "inherited-by-alemonjs",
+            apiKey: 'inherited-by-alemonjs'
           },
           models: {
-            [modelID]: { name: modelID },
-          },
-        },
-      },
-    },
+            [modelID]: { name: modelID }
+          }
+        }
+      }
+    }
   };
 };
 
 /** 为 guid 启动独立服务，通过运行时配置继承当前 AI，不写配置文件。 */
-export const ensureInheritedOpencodeServer = async (
-  guid: string,
-  config: AIConfig,
-): Promise<{ url: string; model: string }> => {
-  const safeGuid = String(guid || "").trim();
-  if (!safeGuid) throw new Error("guid 不能为空");
+export const ensureInheritedOpencodeServer = async (guid: string, config: AIConfig): Promise<{ url: string; model: string }> => {
+  const safeGuid = String(guid || '').trim();
+  if (!safeGuid) throw new Error('guid 不能为空');
   if (!config.host?.trim() || !config.key?.trim() || !config.model?.trim()) {
-    throw new Error("当前 AI 配置不完整，无法启动 OpenCode");
+    throw new Error('当前 AI 配置不完整，无法启动 OpenCode');
   }
 
-  const fingerprint = createHash("sha256")
+  const fingerprint = createHash('sha256')
     .update(
       JSON.stringify({
         host: config.host,
         key: config.key,
         model: config.model,
-        apiMode: config.apiMode || "capi",
-      }),
+        apiMode: config.apiMode || 'capi'
+      })
     )
-    .digest("hex");
+    .digest('hex');
   const current = managedServers.get(safeGuid);
-  if (
-    current?.fingerprint === fingerprint &&
-    current.child.exitCode === null &&
-    (await healthCheck(current.url))
-  ) {
+  if (current?.fingerprint === fingerprint && current.child.exitCode === null && (await healthCheck(current.url))) {
     return {
       url: current.url,
-      model: `alemon-aichat/${String(config.model).trim()}`,
+      model: `alemon-aichat/${String(config.model).trim()}`
     };
   }
 
@@ -276,7 +245,7 @@ export const ensureInheritedOpencodeServer = async (
     const result = await pending;
     return {
       ...result,
-      model: `alemon-aichat/${String(config.model).trim()}`,
+      model: `alemon-aichat/${String(config.model).trim()}`
     };
   }
 
@@ -292,26 +261,22 @@ export const ensureInheritedOpencodeServer = async (
     const proxy = await startInheritedAIProxy(config);
     const inherited = buildInheritedConfig(config, proxy.baseURL);
     const inlineConfig = JSON.stringify(inherited.content);
-    const hostname = "127.0.0.1";
+    const hostname = '127.0.0.1';
     const port = await getFreePort(hostname);
     const url = `http://${hostname}:${port}`;
     const { file, shell } = await resolveBinary();
-    const child = spawn(
-      file,
-      ["serve", "--port", String(port), "--hostname", hostname],
-      {
-        cwd: process.cwd(),
-        env: {
-          ...process.env,
-          OPENCODE_CONFIG_CONTENT: inlineConfig,
-          OPENCODE_DISABLE_AUTOUPDATE: "true",
-        },
-        stdio: "ignore",
-        windowsHide: true,
-        shell,
+    const child = spawn(file, ['serve', '--port', String(port), '--hostname', hostname], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        OPENCODE_CONFIG_CONTENT: inlineConfig,
+        OPENCODE_DISABLE_AUTOUPDATE: 'true'
       },
-    );
-    child.on("error", () => {
+      stdio: 'ignore',
+      windowsHide: true,
+      shell
+    });
+    child.on('error', () => {
       // 启动错误由健康检查统一转换成可读错误。
     });
     const ok = await waitForHealth(url, 25000);
@@ -328,7 +293,7 @@ export const ensureInheritedOpencodeServer = async (
       fingerprint,
       url,
       child,
-      closeProxy: proxy.close,
+      closeProxy: proxy.close
     });
     return { url };
   })();
@@ -337,7 +302,7 @@ export const ensureInheritedOpencodeServer = async (
     const result = await start;
     return {
       ...result,
-      model: `alemon-aichat/${String(config.model).trim()}`,
+      model: `alemon-aichat/${String(config.model).trim()}`
     };
   } finally {
     managedServerStarts.delete(safeGuid);
@@ -345,7 +310,7 @@ export const ensureInheritedOpencodeServer = async (
 };
 
 export const disposeInheritedOpencodeServer = (guid: string) => {
-  const safeGuid = String(guid || "").trim();
+  const safeGuid = String(guid || '').trim();
   const current = managedServers.get(safeGuid);
   if (!current) return false;
   managedServers.delete(safeGuid);
@@ -375,18 +340,14 @@ export const ensureOpencodeServer = async (): Promise<{ url: string }> => {
 
     const { file, shell } = await resolveBinary();
     try {
-      const child = spawn(
-        file,
-        ["serve", "--port", String(port), "--hostname", hostname],
-        {
-          env: process.env,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true,
-          shell,
-        },
-      );
-      child.on("error", () => {
+      const child = spawn(file, ['serve', '--port', String(port), '--hostname', hostname], {
+        env: process.env,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        shell
+      });
+      child.on('error', () => {
         // 启动失败由下面的健康检查兜底报错
       });
       child.unref();
@@ -397,7 +358,7 @@ export const ensureOpencodeServer = async (): Promise<{ url: string }> => {
     const ok = await waitForHealth(url, 25000);
     if (!ok) {
       throw new Error(
-        `启动本地 opencode 服务失败(${url})。请确认已安装 opencode(运行 opencode --version 验证)并配置了可用的模型，或检查端口 ${port} 是否被占用`,
+        `启动本地 opencode 服务失败(${url})。请确认已安装 opencode(运行 opencode --version 验证)并配置了可用的模型，或检查端口 ${port} 是否被占用`
       );
     }
     serverUrl = url;
@@ -424,24 +385,21 @@ const mergeSignals = (external: AbortSignal, controller: AbortController) => {
     return controller.signal;
   }
   const onAbort = () => controller.abort();
-  external.addEventListener("abort", onAbort, { once: true });
+  external.addEventListener('abort', onAbort, { once: true });
   return controller.signal;
 };
 
 const request = async (url: string, options: RequestOptions = {}) => {
-  const { method = "GET", body, timeoutMs, signal } = options;
+  const { method = 'GET', body, timeoutMs, signal } = options;
   const controller = new AbortController();
-  const timer = timeoutMs
-    ? setTimeout(() => controller.abort(), timeoutMs)
-    : null;
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
   const merged = signal ? mergeSignals(signal, controller) : controller.signal;
   try {
     const res = await fetch(url, {
       method,
-      headers:
-        body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: merged,
+      signal: merged
     });
     const text = await res.text();
     let json: any = null;
@@ -451,10 +409,7 @@ const request = async (url: string, options: RequestOptions = {}) => {
       json = null;
     }
     if (!res.ok) {
-      const message =
-        (json && typeof json.message === "string" && json.message) ||
-        text ||
-        res.statusText;
+      const message = (json && typeof json.message === 'string' && json.message) || text || res.statusText;
       const err: any = new Error(message || `HTTP ${res.status}`);
       err.status = res.status;
       err.data = json;
@@ -466,20 +421,14 @@ const request = async (url: string, options: RequestOptions = {}) => {
   }
 };
 
-const withDirectory = (url: string, directory: string) =>
-  `${url}${url.includes("?") ? "&" : "?"}directory=${encodeURIComponent(directory)}`;
+const withDirectory = (url: string, directory: string) => `${url}${url.includes('?') ? '&' : '?'}directory=${encodeURIComponent(directory)}`;
 
-const sessionEndpoint = (url: string, id?: string) =>
-  id ? `${url}/session/${encodeURIComponent(id)}` : `${url}/session`;
+const sessionEndpoint = (url: string, id?: string) => (id ? `${url}/session/${encodeURIComponent(id)}` : `${url}/session`);
 
-export const getOpencodeSession = async (
-  url: string,
-  directory: string,
-  id: string,
-) => {
+export const getOpencodeSession = async (url: string, directory: string, id: string) => {
   try {
     return await request(withDirectory(sessionEndpoint(url, id), directory), {
-      timeoutMs: 10000,
+      timeoutMs: 10000
     });
   } catch (err: any) {
     if (err?.status === 404) return null;
@@ -490,29 +439,20 @@ export const getOpencodeSession = async (
 export type OpencodePermissionRule = {
   permission: string;
   pattern: string;
-  action: "allow" | "ask" | "deny";
+  action: 'allow' | 'ask' | 'deny';
 };
 
-export const createOpencodeSession = async (
-  url: string,
-  directory: string,
-  permission: OpencodePermissionRule[],
-) => {
+export const createOpencodeSession = async (url: string, directory: string, permission: OpencodePermissionRule[]) => {
   const body: any = { permission };
   return await request(withDirectory(sessionEndpoint(url), directory), {
-    method: "POST",
+    method: 'POST',
     body,
-    timeoutMs: 15000,
+    timeoutMs: 15000
   });
 };
 
-const resolveSession = async (
-  url: string,
-  directory: string,
-  sessionId?: string,
-  autoApprove = true,
-) => {
-  const trimmed = String(sessionId || "").trim();
+const resolveSession = async (url: string, directory: string, sessionId?: string, autoApprove = true) => {
+  const trimmed = String(sessionId || '').trim();
   if (trimmed) {
     const existing = await getOpencodeSession(url, directory, trimmed);
     if (existing) return existing;
@@ -520,17 +460,12 @@ const resolveSession = async (
   return await createOpencodeSession(
     url,
     directory,
-    autoApprove
-      ? [{ permission: "*", pattern: "*", action: "allow" }]
-      : [{ permission: "*", pattern: "*", action: "deny" }],
+    autoApprove ? [{ permission: '*', pattern: '*', action: 'allow' }] : [{ permission: '*', pattern: '*', action: 'deny' }]
   );
 };
 
 export const listOpencodeSessions = async (url: string, directory: string) => {
-  const sessions = await request(
-    `${url}/session?directory=${encodeURIComponent(directory)}`,
-    { timeoutMs: 15000 },
-  );
+  const sessions = await request(`${url}/session?directory=${encodeURIComponent(directory)}`, { timeoutMs: 15000 });
   return Array.isArray(sessions) ? sessions : [];
 };
 
@@ -541,77 +476,49 @@ export type OpencodeModel = {
   modelID: string;
 };
 
-export const listOpencodeModels = async (
-  url: string,
-  directory: string,
-): Promise<OpencodeModel[]> => {
+export const listOpencodeModels = async (url: string, directory: string): Promise<OpencodeModel[]> => {
   const result = await request(withDirectory(`${url}/provider`, directory), {
-    timeoutMs: 15000,
+    timeoutMs: 15000
   });
-  const providers = Array.isArray(result?.all)
-    ? result.all
-    : Array.isArray(result)
-      ? result
-      : [];
-  const connected = new Set(
-    Array.isArray(result?.connected)
-      ? result.connected.map((item: unknown) => String(item))
-      : [],
-  );
-  const availableProviders = connected.size
-    ? providers.filter((provider: any) => connected.has(String(provider?.id)))
-    : providers;
+  const providers = Array.isArray(result?.all) ? result.all : Array.isArray(result) ? result : [];
+  const connected = new Set(Array.isArray(result?.connected) ? result.connected.map((item: unknown) => String(item)) : []);
+  const availableProviders = connected.size ? providers.filter((provider: any) => connected.has(String(provider?.id))) : providers;
   const models: OpencodeModel[] = availableProviders.flatMap((provider: any) => {
-    const providerID = String(
-      provider?.id || provider?.providerID || "",
-    ).trim();
-    if (
-      !providerID ||
-      !provider?.models ||
-      typeof provider.models !== "object"
-    ) {
+    const providerID = String(provider?.id || provider?.providerID || '').trim();
+    if (!providerID || !provider?.models || typeof provider.models !== 'object') {
       return [];
     }
-    return Object.entries(provider.models).flatMap(
-      ([key, value]: [string, any]) => {
-        const modelID = String(value?.id || key).trim();
-        if (!modelID) return [];
-        return [
-          {
-            id: `${providerID}/${modelID}`,
-            name: String(value?.name || modelID),
-            providerID,
-            modelID,
-          },
-        ];
-      },
-    );
+    return Object.entries(provider.models).flatMap(([key, value]: [string, any]) => {
+      const modelID = String(value?.id || key).trim();
+      if (!modelID) return [];
+      return [
+        {
+          id: `${providerID}/${modelID}`,
+          name: String(value?.name || modelID),
+          providerID,
+          modelID
+        }
+      ];
+    });
   });
-  return [...new Map(models.map((model) => [model.id, model])).values()].sort(
-    (a, b) => a.id.localeCompare(b.id),
-  );
+  return [...new Map(models.map(model => [model.id, model])).values()].sort((a, b) => a.id.localeCompare(b.id));
 };
 
-export const updateOpencodeSessionPermission = async (
-  url: string,
-  directory: string,
-  sessionId: string,
-  permission: OpencodePermissionRule[],
-) =>
+export const updateOpencodeSessionPermission = async (url: string, directory: string, sessionId: string, permission: OpencodePermissionRule[]) =>
   await request(withDirectory(sessionEndpoint(url, sessionId), directory), {
-    method: "PATCH",
+    method: 'PATCH',
     body: { permission },
-    timeoutMs: 15000,
+    timeoutMs: 15000
   });
 
 const parseModel = (model: string) => {
-  const trimmed = String(model || "").trim();
+  const trimmed = String(model || '').trim();
   if (!trimmed) return undefined;
-  const index = trimmed.indexOf("/");
+  const index = trimmed.indexOf('/');
   if (index === -1) return undefined;
   return {
     providerID: trimmed.slice(0, index),
-    modelID: trimmed.slice(index + 1),
+    modelID: trimmed.slice(index + 1)
   };
 };
 
@@ -624,7 +531,7 @@ const sendSessionMessage = async ({
   agent,
   timeoutMs,
   signal,
-  files,
+  files
 }: {
   url: string;
   sessionId: string;
@@ -635,40 +542,30 @@ const sendSessionMessage = async ({
   timeoutMs: number;
   signal?: AbortSignal;
   files?: Array<{
-    type: "file";
+    type: 'file';
     mime: string;
     filename?: string;
     url: string;
   }>;
 }) => {
   const body: any = {
-    parts: [{ type: "text", text: prompt }, ...(files || [])],
+    parts: [{ type: 'text', text: prompt }, ...(files || [])]
   };
-  const parsedModel = parseModel(model || "");
+  const parsedModel = parseModel(model || '');
   if (parsedModel) body.model = parsedModel;
   if (agent && String(agent).trim()) body.agent = String(agent).trim();
 
   try {
-    return await request(
-      withDirectory(`${sessionEndpoint(url, sessionId)}/message`, directory),
-      { method: "POST", body, timeoutMs, signal },
-    );
+    return await request(withDirectory(`${sessionEndpoint(url, sessionId)}/message`, directory), { method: 'POST', body, timeoutMs, signal });
   } catch (err: any) {
-    if (err?.name === "AbortError") {
+    if (err?.name === 'AbortError') {
       const externallyAborted = signal?.aborted === true;
       try {
-        await request(
-          withDirectory(`${sessionEndpoint(url, sessionId)}/abort`, directory),
-          { method: "POST", timeoutMs: 8000 },
-        );
+        await request(withDirectory(`${sessionEndpoint(url, sessionId)}/abort`, directory), { method: 'POST', timeoutMs: 8000 });
       } catch {
         // 中止失败不阻塞报错
       }
-      const abortError: any = new Error(
-        externallyAborted
-          ? "opencode 任务已被中止"
-          : `opencode 运行超时(${Math.round(timeoutMs / 1000)}秒)，已尝试中止会话`,
-      );
+      const abortError: any = new Error(externallyAborted ? 'opencode 任务已被中止' : `opencode 运行超时(${Math.round(timeoutMs / 1000)}秒)，已尝试中止会话`);
       abortError.aborted = true;
       throw abortError;
     }
@@ -686,15 +583,13 @@ export type OpencodePermissionRequest = {
   raw: Record<string, unknown>;
 };
 
-export type OpencodePermissionReply = "once" | "always" | "reject";
+export type OpencodePermissionReply = 'once' | 'always' | 'reject';
 
 const startPermissionWatcher = (
   url: string,
   sessionId: string,
   directory: string,
-  replyPermission: (
-    request: OpencodePermissionRequest,
-  ) => Promise<OpencodePermissionReply>,
+  replyPermission: (request: OpencodePermissionRequest) => Promise<OpencodePermissionReply>
 ): { stop: () => void } => {
   const controller = new AbortController();
 
@@ -707,30 +602,19 @@ const startPermissionWatcher = (
       const permissionRequest: OpencodePermissionRequest = {
         id: String(data.id),
         sessionID: String(data.sessionID),
-        permission: String(data.permission || data.type || "unknown"),
-        patterns: Array.isArray(data.patterns)
-          ? data.patterns.map((item: unknown) => String(item))
-          : [],
-        metadata:
-          data.metadata && typeof data.metadata === "object"
-            ? data.metadata
-            : {},
-        raw: data,
+        permission: String(data.permission || data.type || 'unknown'),
+        patterns: Array.isArray(data.patterns) ? data.patterns.map((item: unknown) => String(item)) : [],
+        metadata: data.metadata && typeof data.metadata === 'object' ? data.metadata : {},
+        raw: data
       };
       replyPermission(permissionRequest)
-        .catch(() => "reject" as const)
-        .then((reply) =>
-          request(
-            withDirectory(
-              `${url}/permission/${encodeURIComponent(String(data.id))}/reply`,
-              directory,
-            ),
-            {
-              method: "POST",
-              body: { reply },
-              timeoutMs: 8000,
-            },
-          ),
+        .catch(() => 'reject' as const)
+        .then(reply =>
+          request(withDirectory(`${url}/permission/${encodeURIComponent(String(data.id))}/reply`, directory), {
+            method: 'POST',
+            body: { reply },
+            timeoutMs: 8000
+          })
         )
         .catch(() => {
           // 权限回应失败不阻塞主流程
@@ -743,43 +627,38 @@ const startPermissionWatcher = (
   const run = async () => {
     try {
       const res = await fetch(`${url}/global/event`, {
-        signal: controller.signal,
+        signal: controller.signal
       });
       if (!res.ok || !res.body) return;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = "";
-      let eventName = "";
+      let buffer = '';
+      let eventName = '';
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         let separator: number;
-        while ((separator = buffer.indexOf("\n\n")) !== -1) {
+        while ((separator = buffer.indexOf('\n\n')) !== -1) {
           const block = buffer.slice(0, separator);
           buffer = buffer.slice(separator + 2);
-          for (const line of block.split("\n")) {
+          for (const line of block.split('\n')) {
             const trimmed = line.trim();
-            if (trimmed.startsWith("event:")) {
+            if (trimmed.startsWith('event:')) {
               eventName = trimmed.slice(6).trim();
-            } else if (trimmed.startsWith("data:")) {
+            } else if (trimmed.startsWith('data:')) {
               const payload = trimmed.slice(5).trim();
-              let payloadType = "";
+              let payloadType = '';
               try {
                 const parsed = JSON.parse(payload);
-                payloadType = String(
-                  parsed?.payload?.type || parsed?.type || "",
-                );
+                payloadType = String(parsed?.payload?.type || parsed?.type || '');
               } catch {
                 // 非 JSON 数据由具体事件处理器自行忽略。
               }
-              if (
-                eventName === "permission.asked" ||
-                payloadType === "permission.asked"
-              ) {
+              if (eventName === 'permission.asked' || payloadType === 'permission.asked') {
                 handlePermissionAsked(payload);
               }
-              eventName = "";
+              eventName = '';
             }
           }
         }
@@ -789,7 +668,7 @@ const startPermissionWatcher = (
     }
   };
 
-  run();
+  void run();
 
   return {
     stop: () => {
@@ -798,14 +677,14 @@ const startPermissionWatcher = (
       } catch {
         // ignore
       }
-    },
+    }
   };
 };
 
 const extractMessageError = (error: any) => {
   if (!error) return null;
   const message = error?.data?.message || error?.message || String(error);
-  const name = error?.name || "opencode错误";
+  const name = error?.name || 'opencode错误';
   return `${name}: ${message}`;
 };
 
@@ -821,50 +700,43 @@ const parseMessageResult = (data: any) => {
 
   const text = stripAnsi(
     parts
-      .filter((part: any) => part?.type === "text" && !part?.ignored)
-      .map((part: any) => part?.text || "")
-      .join("\n")
-      .trim(),
+      .filter((part: any) => part?.type === 'text' && !part?.ignored)
+      .map((part: any) => part?.text || '')
+      .join('\n')
+      .trim()
   );
 
   const reasoning = stripAnsi(
     parts
-      .filter((part: any) => part?.type === "reasoning")
-      .map((part: any) => part?.text || "")
-      .join("\n")
-      .trim(),
+      .filter((part: any) => part?.type === 'reasoning')
+      .map((part: any) => part?.text || '')
+      .join('\n')
+      .trim()
   );
 
   const toolCalls = parts
-    .filter((part: any) => part?.type === "tool" && part?.state)
+    .filter((part: any) => part?.type === 'tool' && part?.state)
     .slice(0, MAX_TOOL_CALLS)
     .map((part: any) => {
       const state = part.state || {};
       return {
         tool: part.tool,
-        status: state.status || "unknown",
+        status: state.status || 'unknown',
         title: state.title || null,
-        input:
-          typeof state.input === "object"
-            ? truncateText(JSON.stringify(state.input), 2000)
-            : truncateText(String(state.input || ""), 2000),
+        input: typeof state.input === 'object' ? truncateText(JSON.stringify(state.input), 2000) : truncateText(String(state.input || ''), 2000),
         output:
-          state.status === "completed"
-            ? truncateText(stripAnsi(state.output), 4000)
-            : state.error
-              ? truncateText(stripAnsi(state.error), 4000)
-              : undefined,
+          state.status === 'completed' ? truncateText(stripAnsi(state.output), 4000) : state.error ? truncateText(stripAnsi(state.error), 4000) : undefined
       };
     });
 
   const activity = toolCalls
     .map((call: any) => {
-      const lines = [`${call.tool || "工具"}：${call.title || call.status}`];
+      const lines = [`${call.tool || '工具'}：${call.title || call.status}`];
       if (call.input) lines.push(`参数：${call.input}`);
       if (call.output) lines.push(`结果：${call.output}`);
-      return lines.join("\n");
+      return lines.join('\n');
     })
-    .join("\n\n");
+    .join('\n\n');
 
   return {
     info,
@@ -872,7 +744,7 @@ const parseMessageResult = (data: any) => {
     reasoning,
     toolCalls,
     activity,
-    error: extractMessageError(info.error),
+    error: extractMessageError(info.error)
   };
 };
 
@@ -911,12 +783,8 @@ const registerActiveRun = (record: OpencodeRunRecord): (() => void) => {
 /**
  * 中止正在运行的任务。可选按会话(guid)或会话ID过滤；都不传则中止全部任务。
  */
-export const abortOpencodeRuns = async (options?: {
-  guid?: string;
-  userID?: string;
-  sessionId?: string;
-}): Promise<{ aborted: number }> => {
-  const targets = activeRuns.filter((run) => {
+export const abortOpencodeRuns = async (options?: { guid?: string; userID?: string; sessionId?: string }): Promise<{ aborted: number }> => {
+  const targets = activeRuns.filter(run => {
     if (options?.guid && run.guid !== options.guid) return false;
     if (options?.userID && run.userID !== options.userID) return false;
     if (options?.sessionId && run.sessionId !== options.sessionId) return false;
@@ -927,13 +795,7 @@ export const abortOpencodeRuns = async (options?: {
   for (const run of targets) {
     try {
       run.controller.abort();
-      await request(
-        withDirectory(
-          `${run.url}/session/${encodeURIComponent(run.sessionId)}/abort`,
-          run.directory,
-        ),
-        { method: "POST", timeoutMs: 8000 },
-      );
+      await request(withDirectory(`${run.url}/session/${encodeURIComponent(run.sessionId)}/abort`, run.directory), { method: 'POST', timeoutMs: 8000 });
       aborted += 1;
     } catch {
       // 中止失败不阻塞其他任务
@@ -943,10 +805,10 @@ export const abortOpencodeRuns = async (options?: {
 };
 
 export const runOpencode = async (input: RunOpencodeInput = {}) => {
-  const action = String(input.action || "run");
+  const action = String(input.action || 'run');
   const { url } = await ensureOpencodeServer();
 
-  if (action === "serverInfo") {
+  if (action === 'serverInfo') {
     let version: string | null = null;
     try {
       const health = await request(`${url}/global/health`, { timeoutMs: 5000 });
@@ -960,13 +822,13 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
       serverUrl: url,
       webUrl: url,
       version,
-      message: `本地 opencode 服务已就绪，可打开 ${url} 查看 opencode Web 界面`,
+      message: `本地 opencode 服务已就绪，可打开 ${url} 查看 opencode Web 界面`
     };
   }
 
-  const projectPath = String(input.projectPath || "").trim();
+  const projectPath = String(input.projectPath || '').trim();
   if (!projectPath) {
-    return { ok: false, error: "projectPath(项目目录绝对路径) 不能为空" };
+    return { ok: false, error: 'projectPath(项目目录绝对路径) 不能为空' };
   }
   const resolvedDir = path.resolve(projectPath);
   if (!fs.existsSync(resolvedDir)) {
@@ -976,11 +838,8 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
     return { ok: false, error: `项目路径不是目录: ${projectPath}` };
   }
 
-  if (action === "listSessions") {
-    const sessions = await request(
-      `${url}/session?directory=${encodeURIComponent(resolvedDir)}`,
-      { timeoutMs: 15000 },
-    );
+  if (action === 'listSessions') {
+    const sessions = await request(`${url}/session?directory=${encodeURIComponent(resolvedDir)}`, { timeoutMs: 15000 });
     const list = Array.isArray(sessions) ? sessions : [];
     return {
       ok: true,
@@ -993,39 +852,29 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
         title: item.title,
         directory: item.directory,
         created: item.time?.created || null,
-        updated: item.time?.updated || null,
-      })),
+        updated: item.time?.updated || null
+      }))
     };
   }
 
-  if (action !== "run") {
+  if (action !== 'run') {
     return { ok: false, error: `未知操作类型: ${action}` };
   }
 
-  const prompt = String(input.prompt || "").trim();
+  const prompt = String(input.prompt || '').trim();
   if (!prompt) {
-    return { ok: false, error: "prompt(要交给 opencode 的提示词) 不能为空" };
+    return { ok: false, error: 'prompt(要交给 opencode 的提示词) 不能为空' };
   }
 
   const autoApprove = input.autoApprove !== false;
-  const timeoutSeconds = Math.min(
-    Number(input.timeoutSeconds) || DEFAULT_TIMEOUT_SECONDS,
-    MAX_TIMEOUT_SECONDS,
-  );
+  const timeoutSeconds = Math.min(Number(input.timeoutSeconds) || DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS);
 
-  const session = await resolveSession(
-    url,
-    resolvedDir,
-    input.sessionId,
-    autoApprove,
-  );
+  const session = await resolveSession(url, resolvedDir, input.sessionId, autoApprove);
   const sessionId = String(session.id);
 
   if (!autoApprove) {
     // 续接既有会话也必须撤销此前的自动放行规则。
-    await updateOpencodeSessionPermission(url, resolvedDir, sessionId, [
-      { permission: "*", pattern: "*", action: "deny" },
-    ]);
+    await updateOpencodeSessionPermission(url, resolvedDir, sessionId, [{ permission: '*', pattern: '*', action: 'deny' }]);
   }
 
   const controller = new AbortController();
@@ -1035,15 +884,10 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
     sessionId,
     directory: resolvedDir,
     url,
-    controller,
+    controller
   });
 
-  const watcher = startPermissionWatcher(
-    url,
-    sessionId,
-    resolvedDir,
-    async () => (autoApprove ? "always" : "reject"),
-  );
+  const watcher = startPermissionWatcher(url, sessionId, resolvedDir, async () => (autoApprove ? 'always' : 'reject'));
   try {
     const data = await sendSessionMessage({
       url,
@@ -1053,17 +897,14 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
       model: input.model,
       agent: input.agent,
       timeoutMs: timeoutSeconds * 1000,
-      signal: controller.signal,
+      signal: controller.signal
     });
     const parsed = parseMessageResult(data);
-    const modelName =
-      parsed.info?.providerID && parsed.info?.modelID
-        ? `${parsed.info.providerID}/${parsed.info.modelID}`
-        : parsed.info?.modelID || null;
+    const modelName = parsed.info?.providerID && parsed.info?.modelID ? `${parsed.info.providerID}/${parsed.info.modelID}` : parsed.info?.modelID || null;
 
     return {
       ok: true,
-      action: "run",
+      action: 'run',
       sessionId,
       sessionTitle: session.title || null,
       serverUrl: url,
@@ -1075,7 +916,7 @@ export const runOpencode = async (input: RunOpencodeInput = {}) => {
       output: truncateText(parsed.text),
       reasoning: parsed.reasoning ? truncateText(parsed.reasoning, 8000) : null,
       toolCalls: parsed.toolCalls,
-      message: `opencode 会话 ${sessionId} 已运行完成${parsed.error ? "，但出现了错误" : ""}。可在 ${url} 查看完整过程`,
+      message: `opencode 会话 ${sessionId} 已运行完成${parsed.error ? '，但出现了错误' : ''}。可在 ${url} 查看完整过程`
     };
   } finally {
     unregister();
@@ -1093,19 +934,14 @@ export const sendOpencodeSessionMessage = async (input: {
   guid?: string;
   userID?: string;
   files?: Array<{
-    type: "file";
+    type: 'file';
     mime: string;
     filename?: string;
     url: string;
   }>;
-  replyPermission: (
-    request: OpencodePermissionRequest,
-  ) => Promise<OpencodePermissionReply>;
+  replyPermission: (request: OpencodePermissionRequest) => Promise<OpencodePermissionReply>;
 }) => {
-  const timeoutSeconds = Math.min(
-    Number(input.timeoutSeconds) || DEFAULT_TIMEOUT_SECONDS,
-    MAX_TIMEOUT_SECONDS,
-  );
+  const timeoutSeconds = Math.min(Number(input.timeoutSeconds) || DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS);
   const controller = new AbortController();
   const unregister = registerActiveRun({
     guid: input.guid,
@@ -1113,14 +949,9 @@ export const sendOpencodeSessionMessage = async (input: {
     sessionId: input.sessionId,
     directory: input.directory,
     url: input.url,
-    controller,
+    controller
   });
-  const watcher = startPermissionWatcher(
-    input.url,
-    input.sessionId,
-    input.directory,
-    input.replyPermission,
-  );
+  const watcher = startPermissionWatcher(input.url, input.sessionId, input.directory, input.replyPermission);
   try {
     const data = await sendSessionMessage({
       url: input.url,
@@ -1128,24 +959,20 @@ export const sendOpencodeSessionMessage = async (input: {
       directory: input.directory,
       prompt: input.prompt,
       model: input.model,
-      agent: "build",
+      agent: 'build',
       timeoutMs: timeoutSeconds * 1000,
       signal: controller.signal,
-      files: input.files,
+      files: input.files
     });
     const parsed = parseMessageResult(data);
-    const session = await getOpencodeSession(
-      input.url,
-      input.directory,
-      input.sessionId,
-    );
+    const session = await getOpencodeSession(input.url, input.directory, input.sessionId);
     return {
       ok: !parsed.error,
       output: truncateText(parsed.text),
       reasoning: parsed.reasoning ? truncateText(parsed.reasoning, 8000) : null,
       activity: parsed.activity ? truncateText(parsed.activity, 16000) : null,
       error: parsed.error,
-      session,
+      session
     };
   } finally {
     watcher.stop();

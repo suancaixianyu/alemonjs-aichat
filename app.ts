@@ -1,16 +1,13 @@
-import { start } from "alemonjs";
-import { createServer } from "jsxp";
-
-const isJSXP = process.argv.includes("--jsxp");
-
-if (isJSXP) {
-  // 修复 Windows 下 process.cwd() 大小写不一致导致图片 403 的问题
-  const _cwd = process.cwd;
-  process.cwd = () => _cwd().toLowerCase();
-
-  // jsxp 图片预览模式：tsx watch 会在文件变化时重启进程，
-  // createServer 生成新 KEY → 浏览器轮询检测到变化 → 自动刷新
-  void createServer();
+if (process.argv.includes('--jsxp')) {
+  const { createServer } = await import('jsxp');
+  await createServer();
+} else if (process.argv.includes('--view')) {
+  const { createPanelServer } = await import('./src/panel/server');
+  await createPanelServer();
 } else {
-  start("src/index.ts");
+  const { start } = await import('alemonjs');
+  const port = process.env.ALEMON_PORT || process.env.port;
+  start({ input: 'src/index.ts', ...(port ? { port: Number(port) } : {}) });
 }
+
+export {};

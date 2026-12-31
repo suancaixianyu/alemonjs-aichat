@@ -1,71 +1,39 @@
-import { formatAIError, parseToolArguments } from "@src/api/ai-request";
-import { normalizeAssistantToolCalls, requestCapiCompletion } from "./capi-request";
-import { appendForwards } from "./forward";
-import {
-  extractTextToolCalls,
-  recoverCompletionTextToolCalls,
-  stripTextToolCallMarkup,
-} from "./text-tool-calls";
-import { emojiMap } from "@src/emoji";
-import { uploadImageToR2 } from "@src/s3";
-import {
-  Audio,
-  ImageFile,
-  ImageURL,
-  Mention,
-  Text,
-  useMessage,
-} from "alemonjs";
-import { log } from "console";
-import OpenAi from "openai";
-import { isImageUrlToolContent } from "@src/api/image-url-tool";
-import { sendSpeechToolResult } from "@src/api/speech";
-import { getOpenAIProxyFetch } from "../../api/openaiProxy";
-import { getAiChatConfigValue } from "@src/config/app";
-import { getGroupTimeString, getMessageTimeString } from "@src/api/format";
-import {
-  availableTools,
-  removePublicIpFromOutput,
-  bindToolCallPermissions,
-  tools,
-} from "@src/api/aitools";
-import { loadSkills } from "@src/api/loadSkill";
-import redisClient from "@src/config";
-import {
-  extractFilesFromReplySegments,
-  formatFileBlock,
-  resolveFileContent,
-  type FileMediaItem,
-} from "@src/api/fileMessage";
-import errorimg from "@src/assets/error.png";
-import { buildXianyuGameSession } from "@src/api/xianyu-game";
-import { isNonVisionModel, passesReplyChance } from "./getChatConfig";
-import {
-  annotatePermissionBoundary,
-  buildUserPermissionPrompt,
-} from "@src/api/user-permission";
-import { toolSessionController } from "@src/api/tool-session-controller";
-import { isEmptyAtBotMessage } from "@src/api/empty-at";
-import {
-  MAX_TOOL_ROUNDS,
-  TOOL_SEARCH_USAGE_PROMPT,
-  createTurnToolState,
-} from "@src/api/tool-search";
-import { isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from "@src/api/owner-private";
+import { formatAIError, parseToolArguments } from '@src/api/ai-request';
+import { normalizeAssistantToolCalls, requestCapiCompletion } from './capi-request';
+import { appendForwards } from './forward';
+import { extractTextToolCalls, recoverCompletionTextToolCalls, stripTextToolCallMarkup } from './text-tool-calls';
+import { emojiMap } from '@src/emoji';
+import { uploadImageToR2 } from '@src/s3';
+import { Audio, ImageFile, ImageURL, Mention, Text, useMessage } from 'alemonjs';
+import { log } from 'console';
+import OpenAi from 'openai';
+import { isImageUrlToolContent } from '@src/api/image-url-tool';
+import { sendSpeechToolResult } from '@src/api/speech';
+import { getOpenAIProxyFetch } from '../../api/openaiProxy';
+import { getAiChatConfigValue } from '@src/config/app';
+import { getGroupTimeString, getMessageTimeString } from '@src/api/format';
+import { availableTools, removePublicIpFromOutput, bindToolCallPermissions, tools } from '@src/api/aitools';
+import { loadSkills } from '@src/api/loadSkill';
+import redisClient from '@src/config';
+import { extractFilesFromReplySegments, formatFileBlock, resolveFileContent, type FileMediaItem } from '@src/api/fileMessage';
+import errorimg from '@src/assets/error.png';
+import { buildXianyuGameSession } from '@src/api/xianyu-game';
+import { isNonVisionModel, passesReplyChance } from './getChatConfig';
+import { annotatePermissionBoundary, buildUserPermissionPrompt } from '@src/api/user-permission';
+import { toolSessionController } from '@src/api/tool-session-controller';
+import { isEmptyAtBotMessage } from '@src/api/empty-at';
+import { MAX_TOOL_ROUNDS, TOOL_SEARCH_USAGE_PROMPT, createTurnToolState } from '@src/api/tool-search';
+import { isOwnerPrivateEvent, toolCallForDisplay, redactSavedCredentialContext } from '@src/api/owner-private';
 
 const value = getAiChatConfigValue();
 
-export const selects = onSelects(["message.create", "private.message.create"]);
+export const selects = onSelects(['message.create', 'private.message.create']);
 
 export default onResponse(selects, async (e, next) => {
-  console.log("e.UserId", e.UserId, e.bot);
+  console.log('e.UserId', e.UserId, e.bot);
 
   // 如果是命令则跳过
-  if (
-    e.msg.startsWith("/") ||
-    e.msg.startsWith("#") ||
-    e.UserId == e.bot.user_id
-  ) {
+  if (e.msg.startsWith('/') || e.msg.startsWith('#') || e.UserId == e.bot.user_id) {
     next();
     return;
   }
@@ -76,22 +44,10 @@ export default onResponse(selects, async (e, next) => {
   const proactiveSwitch = await redisClient.getProactiveSwitch(e.guid); // 主动搭话开关
   const deepThoughtSwitch = await redisClient.getDeepThoughtSwitch(e.guid); // 深度思考开关
   const fileMessageSwitch = await redisClient.getFileMessageSwitch(e.guid); // 文件消息开关
-  console.log(
-    "isOpenR18",
-    isOpenR18,
-    "proactiveSwitch",
-    proactiveSwitch,
-    "deepThoughtSwitch",
-    deepThoughtSwitch,
-  );
+  console.log('isOpenR18', isOpenR18, 'proactiveSwitch', proactiveSwitch, 'deepThoughtSwitch', deepThoughtSwitch);
 
   const skills = loadSkills(); // 加载技能列表
-  const relevantMemoryContext = await redisClient.getRelevantMemoryContext(
-    e.guid,
-    String(e.UserId || ""),
-    e.msg || "",
-    3,
-  );
+  const relevantMemoryContext = await redisClient.getRelevantMemoryContext(e.guid, String(e.UserId || ''), e.msg || '', 3);
   // 创建消息
   const [message] = useMessage(e);
   const historyMessages = await redisClient.getAIChatHistory(e.guid);
@@ -100,28 +56,19 @@ export default onResponse(selects, async (e, next) => {
   let rawMessage = e.value.raw_message || e.raw_message || e.msg;
 
   // 收集文件消息（普通文件消息 / 群文件上传 / 私聊离线文件 / 引用中的文件）
-  const isFileNoticeEvent =
-    e.tag === "NOTICE_GROUP_UPLOAD" || e.tag === "NOTICE_OFFLINE_FILE";
+  const isFileNoticeEvent = e.tag === 'NOTICE_GROUP_UPLOAD' || e.tag === 'NOTICE_OFFLINE_FILE';
   const fileItems: FileMediaItem[] =
-    fileMessageSwitch === "1"
-      ? [
-          ...(e.MessageMedia || []),
-          ...extractFilesFromReplySegments(e.reply?.message),
-        ].filter((item) =>
-          ["file", "audio", "video"].includes(String(item.Type)),
-        )
+    fileMessageSwitch === '1'
+      ? [...(e.MessageMedia || []), ...extractFilesFromReplySegments(e.reply?.message)].filter(item => ['file', 'audio', 'video'].includes(String(item.Type)))
       : [];
-  const botName = e.bot.nickname || "小咸鱼";
+  const botName = e.bot.nickname || '小咸鱼';
   const userPermissionPrompt = buildUserPermissionPrompt({
     isMaster: e.IsMaster === true,
     isAdmin: (e as { isAdmin?: boolean }).isAdmin === true,
-    isPrivate:
-      e.name === "private.message.create" ||
-      (e as { Name?: string }).Name === "private.message.create",
-    agentEnabled: (await redisClient.getAgentSwitch(e.guid)) === "1",
-    opencodeActive:
-      (await toolSessionController.getCurrentTool(e.guid)) === "opencode",
-    opencodePermission: await toolSessionController.getPermission(e.guid),
+    isPrivate: e.name === 'private.message.create' || (e as { Name?: string }).Name === 'private.message.create',
+    agentEnabled: (await redisClient.getAgentSwitch(e.guid)) === '1',
+    opencodeActive: (await toolSessionController.getCurrentTool(e.guid)) === 'opencode',
+    opencodePermission: await toolSessionController.getPermission(e.guid)
   });
   const systemPrompt = `
 # AI助手回复规范
@@ -137,7 +84,7 @@ ${TOOL_SEARCH_USAGE_PROMPT}
 ${userPermissionPrompt}
 ---
 技能列表:
-${skills.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}
+${skills.map(skill => `- ${skill.name}: ${skill.description}`).join('\n')}
 ---
 
 ## 关于回复格式:
@@ -154,7 +101,7 @@ ${botName}:早上好
 ${botName}:吃过早饭了吗
 
 ${
-  complexOutputIsOpen === "1"
+  complexOutputIsOpen === '1'
     ? `
 发送图片:
 你可以使用<img=图片链接>的方式来发送图片, 允许发送多张图, 例如:
@@ -168,23 +115,23 @@ ${botName}:这是网络图片<img=https://example.com/image.jpg>
 你可以使用<audio=网络音频链接>的方式来发送语音/音频, 例如:
 ${botName}:听这段<audio=https://example.com/voice.mp3>
 `
-    : ""
+    : ''
 }
 
 ${
-  fileMessageSwitch === "1"
+  fileMessageSwitch === '1'
     ? `
 文件消息:
 用户发送文件时, 消息中会包含 [文件] 文件名 (大小) 与下载链接, 文本类文件会附带文件内容
 对于附带内容的文件, 直接阅读内容并回答; 对于只有下载链接的文件, 如需读取内容可调用 ReadRemoteFile 工具按链接获取
 用户上传文件后, 可以自然地评价或讨论这个文件, 不需要复述下载链接
 `
-    : ""
+    : ''
 }
 
 ${
-  isOpenR18 === "1"
-    ? ""
+  isOpenR18 === '1'
+    ? ''
     : `
 R18内容:
 当用户发送的消息中包含敏感词时, 提醒用户注意言辞, 并且不回答用户的问题, 务必遵守国家法律法规
@@ -192,7 +139,7 @@ R18内容:
 }
 
 ${
-  affectionIsOpen === "1" && complexOutputIsOpen === "1"
+  affectionIsOpen === '1' && complexOutputIsOpen === '1'
     ? `好感度系统:
 好感度主要影响回复该用户的语气, 对低好感度的用户破口大骂, 对高好感度的用户温柔以待
 例如增加:
@@ -204,7 +151,7 @@ ${botName}:滚一边去吧,傻b<好感-2>
 ${botName}:原来ta是这样的人, 人家以后再也不理ta了<用户昵称好感-1>
 假设对方昵称为'哈基米':
 ${botName}:原来ta是这样的人, 人家以后再也不理ta了<哈基米好感-1>`
-    : ""
+    : ''
 }
 
 拒绝回复:
@@ -215,22 +162,18 @@ ${botName}:[]
 这里的信息会实时变化,根据需要进行获取使用
 当前群时间:${getGroupTimeString()}
 当前群号:${e.guid}
-当前群名称:${e.GroupName || "无"}
+当前群名称:${e.GroupName || '无'}
 当前聊天平台:${e.Platform}
 当前框架:alemonjs
-${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
+${e.ClientError ? `当前错误信息:${e.ClientError}` : ''}
 `;
 
   // 如果没有配置AI,则不处理
-  if (
-    config.host.trim() === "" ||
-    config.key.trim() === "" ||
-    config.model.trim() === ""
-  ) {
+  if (config.host.trim() === '' || config.key.trim() === '' || config.model.trim() === '') {
     return;
   }
 
-  if (!isOwnerPrivateEvent(e)) console.log("e.reply", e.reply);
+  if (!isOwnerPrivateEvent(e)) console.log('e.reply', e.reply);
 
   // 发消息的人是机器人自己, 则不处理
   if (e.UserId == e.bot.user_id) {
@@ -245,11 +188,11 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
   }
 
   // 正则触发的消息跳过概率过滤，直接响应
-  if (e["regexTriggered"]) {
-    console.log("正则规则匹配, 直接触发AI回复");
+  if (e['regexTriggered']) {
+    console.log('正则规则匹配, 直接触发AI回复');
   } else if (fileItems.length > 0 || isFileNoticeEvent) {
     // 文件消息直接响应, 不做概率过滤
-    console.log("文件消息, 直接触发AI回复");
+    console.log('文件消息, 直接触发AI回复');
   } else {
     if (!passesReplyChance(e, proactiveSwitch)) {
       next();
@@ -260,36 +203,32 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
   // if (e.UserId != "3501869534") return;
 
   // 处理回复图片
-  if (complexOutputIsOpen === "1") {
+  if (complexOutputIsOpen === '1') {
     if (e.reply) {
-      const replyImages = e.reply.message
-        .filter((item) => item.type === "image")
-        .map((item) => item.data.url);
+      const replyImages = e.reply.message.filter(item => item.type === 'image').map(item => item.data.url);
       imgs.push(...replyImages);
-      const replyAt = e.reply.message
-        .filter((item) => item.type === "at")
-        .map((item) => item.data);
+      const replyAt = e.reply.message.filter(item => item.type === 'at').map(item => item.data);
       const replyContent = e.reply.message
-        .filter((item) => item.type === "text")
-        .map((item) => item.data.text)
-        .join("");
+        .filter(item => item.type === 'text')
+        .map(item => item.data.text)
+        .join('');
 
       if (replyAt.length > 0) {
         for (const atItem of replyAt) {
           const qq = atItem.qq;
-          const nickname = atItem.nickname || "未知昵称";
+          const nickname = atItem.nickname || '未知昵称';
           const cqAt = `[CQ:at,qq=${qq}]`;
           rawMessage = rawMessage.replace(cqAt, `@${nickname}`);
         }
       }
 
-      rawMessage = rawMessage.replace(/\[CQ:image,[^\]]+\]/g, "[图片]");
-      rawMessage = `[回复:${replyContent}]` + "\n" + rawMessage;
+      rawMessage = rawMessage.replace(/\[CQ:image,[^\]]+\]/g, '[图片]');
+      rawMessage = `[回复:${replyContent}]` + '\n' + rawMessage;
     }
 
     // 处理图片
     if (e.img && e.img.length > 0) {
-      console.log("有图片");
+      console.log('有图片');
 
       for (const imgUrl of e.img) {
         imgs.push(imgUrl);
@@ -297,150 +236,137 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     }
   }
 
-  rawMessage = await appendForwards(e, rawMessage, imgs, complexOutputIsOpen === "1");
+  rawMessage = await appendForwards(e, rawMessage, imgs, complexOutputIsOpen === '1');
 
   // 处理文件消息
-  let fileBlocks = "";
+  let fileBlocks = '';
   if (fileItems.length > 0) {
-    console.log("有文件消息", fileItems.length, "个");
-    const resolvedFiles = (
-      await Promise.all(fileItems.map((item) => resolveFileContent(item, e, config.imageRelay)))
-    ).filter((file) => file !== null);
+    console.log('有文件消息', fileItems.length, '个');
+    const resolvedFiles = (await Promise.all(fileItems.map(item => resolveFileContent(item, e, config.imageRelay)))).filter(file => file !== null);
 
     // 图片类型的文件复用图片管线
     for (const file of resolvedFiles) {
-      if (file.kind === "image" && file.url) {
+      if (file.kind === 'image' && file.url) {
         imgs.push(file.url);
       }
     }
 
-    fileBlocks = resolvedFiles.map(formatFileBlock).join("\n\n");
+    fileBlocks = resolvedFiles.map(formatFileBlock).join('\n\n');
   }
 
-  console.log("开始回复");
+  console.log('开始回复');
 
   // 下载图片并转换为 Base64
   const imageurls = await Promise.all(
-    imgs.map(async (imageUrl) => {
+    imgs.map(async imageUrl => {
       if (config.imageRelay === false) return imageUrl;
       return await uploadImageToR2(imageUrl);
-    }),
+    })
   );
   // 过滤掉下载失败的图片
-  const validImageUrls = imageurls.filter((img) => img !== null);
+  const validImageUrls = imageurls.filter(img => img !== null);
 
   // console.log("validImageUrls", validImageUrls);
 
   // 处理艾特
   if (e.at && e.at.length > 0) {
-    console.log("有艾特");
+    console.log('有艾特');
     for (const atItem of e.at) {
       const qq = atItem.data.qq;
-      const nickname = atItem.data.nickname || "未知昵称";
+      const nickname = atItem.data.nickname || '未知昵称';
       const cqAt = `[CQ:at,qq=${qq}]`;
       rawMessage = rawMessage.replace(cqAt, `@${nickname}`);
     }
   }
 
   let index = 0; // 用于跟踪当前访问的 validImageUrls 的索引
-  rawMessage = rawMessage.replace(/\[CQ:file,[^\]]+\]/g, "[文件]");
+  rawMessage = rawMessage.replace(/\[CQ:file,[^\]]+\]/g, '[文件]');
   rawMessage = rawMessage.replace(/\[CQ:image,[^\]]+\]/g, () => {
     const imageUrl = validImageUrls[index];
     index++; // 每次匹配后索引加1
-    return imageUrl ? `![图片${index}](${imageUrl})` : "[图片]";
+    return imageUrl ? `![图片${index}](${imageUrl})` : '[图片]';
   });
 
   if (/\[CQ:reply,[^\]]+\]/.test(rawMessage)) {
-    rawMessage = rawMessage.replace(/\[CQ:reply,[^\]]+\]/g, "");
-    validImageUrls.map((url) => {
+    rawMessage = rawMessage.replace(/\[CQ:reply,[^\]]+\]/g, '');
+    validImageUrls.map(url => {
       rawMessage += `\n![图片](${url})`;
     });
   }
 
   // 注入文件信息块
   if (fileBlocks) {
-    rawMessage = `${rawMessage ? rawMessage + "\n" : ""}${fileBlocks}`;
+    rawMessage = `${rawMessage ? rawMessage + '\n' : ''}${fileBlocks}`;
   } else if (isFileNoticeEvent && !rawMessage.trim()) {
     // 群文件上传/私聊离线文件事件没有文本, 合成提示
-    rawMessage = "发送了一个文件";
+    rawMessage = '发送了一个文件';
   }
 
   // 处理表情,转为[emojiMap[id]]
-  rawMessage = rawMessage.replace(
-    /\[CQ:face,id=(\d+),[^\]]+\]/g,
-    (_match, p1) => {
-      return `[${emojiMap[p1]}]`;
-    },
-  );
+  rawMessage = rawMessage.replace(/\[CQ:face,id=(\d+),[^\]]+\]/g, (_match, p1) => {
+    return `[${emojiMap[p1]}]`;
+  });
 
-  if (!isOwnerPrivateEvent(e)) console.log("处理后的消息内容:\n", rawMessage);
+  if (!isOwnerPrivateEvent(e)) console.log('处理后的消息内容:\n', rawMessage);
 
-  const senderName = e.nickname || e.UserName || "用户";
+  const senderName = e.nickname || e.UserName || '用户';
   const usermessage = {
-    role: "user",
+    role: 'user',
     content: [
-      ...validImageUrls.map((url) => ({
-        type: "image_url",
+      ...validImageUrls.map(url => ({
+        type: 'image_url',
         image_url: {
-          url: url,
-        },
+          url: url
+        }
       })),
       {
-        type: "text",
+        type: 'text',
         text:
-          complexOutputIsOpen === "1"
+          complexOutputIsOpen === '1'
             ? JSON.stringify({
-                [`${senderName}(${getMessageTimeString()})`]: rawMessage,
+                [`${senderName}(${getMessageTimeString()})`]: rawMessage
               })
-            : `${senderName}(${getMessageTimeString()}): ${rawMessage}`,
-      },
-    ],
+            : `${senderName}(${getMessageTimeString()}): ${rawMessage}`
+      }
+    ]
   };
 
-  if (!isOwnerPrivateEvent(e)) console.log("处理后的消息", JSON.stringify(usermessage, null, 2));
-  console.log("好感度列表", affections);
+  if (!isOwnerPrivateEvent(e)) console.log('处理后的消息', JSON.stringify(usermessage, null, 2));
+  console.log('好感度列表', affections);
 
   try {
     const openai = new OpenAi({
       baseURL: config.host,
       apiKey: config.key,
       timeout: 300000,
-      fetch: getOpenAIProxyFetch(
-        value.httpProxy,
-        redisClient.isAIProxyEnabled(config),
-      ),
+      fetch: getOpenAIProxyFetch(value.httpProxy, redisClient.isAIProxyEnabled(config))
     });
 
     let messages = redisClient.sanitizeChatMessages([
       {
-        role: "system",
-        content: `${systemPrompt}\n性格约束:${config.systemPrompt}\n\n${userPermissionPrompt}`,
+        role: 'system',
+        content: `${systemPrompt}\n性格约束:${config.systemPrompt}\n\n${userPermissionPrompt}`
       },
       ...historyMessages,
       {
         ...usermessage,
         content: relevantMemoryContext
           ? [
-              ...(Array.isArray(usermessage.content)
-                ? usermessage.content
-                : [{ type: "text", text: String(usermessage.content ?? "") }]),
+              ...(Array.isArray(usermessage.content) ? usermessage.content : [{ type: 'text', text: String(usermessage.content ?? '') }]),
               {
-                type: "text",
-                text: `\n系统预检索记忆:\n${relevantMemoryContext}\n---\n`,
-              },
+                type: 'text',
+                text: `\n系统预检索记忆:\n${relevantMemoryContext}\n---\n`
+              }
             ]
-          : usermessage.content,
-      },
+          : usermessage.content
+      }
     ]);
 
-    const [isTool, toolStatus] = await Promise.all([
-      redisClient.getToolSwitch(e.guid),
-      redisClient.getAllToolStatus(e.guid),
-    ]);
+    const [isTool, toolStatus] = await Promise.all([redisClient.getToolSwitch(e.guid), redisClient.getAllToolStatus(e.guid)]);
 
     const createParams: any = {
       model: config.model,
-      messages: messages,
+      messages: messages
     };
 
     const turnTools = await createTurnToolState({
@@ -449,29 +375,27 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       mode: await redisClient.getToolSearchMode(e.guid),
       toolSwitch: isTool,
       availableTools: (await redisClient.getAvailableTools(e.guid, toolStatus)).filter(
-        (tool) =>
-          isNonVisionModel(config.model) ||
-          tool.function?.name !== "DescribeImage",
+        tool => isNonVisionModel(config.model) || tool.function?.name !== 'DescribeImage'
       ),
       allTools: tools,
       disabledToolNames: Object.entries(toolStatus)
-        .filter(([, status]) => status === "1")
-        .map(([name]) => name),
+        .filter(([, status]) => status === '1')
+        .map(([name]) => name)
     });
 
-    if (isTool === "1") {
-      createParams["tools"] = turnTools.getTurnTools();
-      createParams["tool_choice"] = "auto";
+    if (isTool === '1') {
+      createParams['tools'] = turnTools.getTurnTools();
+      createParams['tool_choice'] = 'auto';
     }
-    if (deepThoughtSwitch === "0") {
-      createParams["verbosity"] = "low";
+    if (deepThoughtSwitch === '0') {
+      createParams['verbosity'] = 'low';
     }
 
-    createParams["stream"] = true;
+    createParams['stream'] = true;
 
     const completion = await requestCapiCompletion({ client: openai, params: createParams });
     const initialMessage = completion.choices[0].message;
-    let fullContent = initialMessage.content || "";
+    let fullContent = initialMessage.content || '';
     let toolCalls = initialMessage.tool_calls || [];
 
     // 模型把工具调用写进正文（DSML/XML）时，解析成 tool_calls 并剥离标记
@@ -480,8 +404,8 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     if (
       initialRecovered.toolCalls.length &&
       !normalizeAssistantToolCalls(toolCalls).length &&
-      Array.isArray(createParams["tools"]) &&
-      createParams["tools"].length
+      Array.isArray(createParams['tools']) &&
+      createParams['tools'].length
     ) {
       toolCalls = initialRecovered.toolCalls;
     }
@@ -491,19 +415,16 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       choices: [
         {
           message: {
-            role: "assistant",
+            role: 'assistant',
             content: fullContent || null,
-            tool_calls:
-              normalizedInitialToolCalls.length > 0
-                ? normalizedInitialToolCalls
-                : undefined,
-          },
-        },
-      ],
+            tool_calls: normalizedInitialToolCalls.length > 0 ? normalizedInitialToolCalls : undefined
+          }
+        }
+      ]
     };
 
     if (!res.choices || res.choices.length === 0) {
-      log("AI未返回内容");
+      log('AI未返回内容');
       return;
     }
 
@@ -513,9 +434,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     // 检查是否有工具调用需要处理
     while (res.choices[0].message?.tool_calls?.length) {
       const rawResponseMessage = res.choices[0].message as any;
-      const normalizedToolCalls = normalizeAssistantToolCalls(
-        rawResponseMessage?.tool_calls,
-      );
+      const normalizedToolCalls = normalizeAssistantToolCalls(rawResponseMessage?.tool_calls);
 
       if (normalizedToolCalls.length === 0) {
         break;
@@ -524,76 +443,55 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
 
       const responseMessage = {
         ...rawResponseMessage,
-        role: "assistant",
-        tool_calls: normalizedToolCalls,
+        role: 'assistant',
+        tool_calls: normalizedToolCalls
       };
 
       // 先处理对话
       messages.push(responseMessage);
 
-      console.log("模型决定调用工具：", responseMessage.tool_calls.map((call) => toolCallForDisplay(call, false)));
-      const useToolsMessage = responseMessage.tool_calls.map((toolCall) => {
+      console.log(
+        '模型决定调用工具：',
+        responseMessage.tool_calls.map(call => toolCallForDisplay(call, false))
+      );
+      const useToolsMessage = responseMessage.tool_calls.map(toolCall => {
         return toolCallForDisplay(toolCall, !isOwnerPrivateEvent(e));
       });
-      const msgId = await message.send(
-        format(
-          Text(
-            removePublicIpFromOutput(
-              useToolsMessage.join("\n"),
-              e.IsMaster === true,
-            ),
-          ),
-        ),
-      );
+      const msgId = await message.send(format(Text(removePublicIpFromOutput(useToolsMessage.join('\n'), e.IsMaster === true))));
       // 30秒后撤回消息
       const receipt = msgId?.[0]?.data;
-      const messageId = receipt?.id ?? (receipt && "message_id" in receipt ? receipt.message_id : undefined);
-      if (messageId) setTimeout(() => {
-        void message.delete({ messageId: String(messageId) }).catch(() => console.warn("工具提示撤回失败"));
-      }, 30000);
+      const messageId = receipt?.id ?? (receipt && 'message_id' in receipt ? receipt.message_id : undefined);
+      if (messageId)
+        setTimeout(() => {
+          void message.delete({ messageId: String(messageId) }).catch(() => console.warn('工具提示撤回失败'));
+        }, 30000);
       const toolMessages: any[] = [];
 
       for (const toolCall of responseMessage.tool_calls) {
         const functionName = toolCall.function.name;
         const functionArgs = parseToolArguments(toolCall.function.arguments);
 
-        if (
-          functionName === "ScheduleAITask" &&
-          functionArgs &&
-          typeof functionArgs === "object"
-        ) {
-          functionArgs.userID = String(e.UserId || "");
+        if (functionName === 'ScheduleAITask' && functionArgs && typeof functionArgs === 'object') {
+          functionArgs.userID = String(e.UserId || '');
           functionArgs.platform = e.Platform;
           functionArgs.spaceId = e.SpaceId;
           functionArgs.messageId = (e as any).MessageId;
-          functionArgs.isPrivate = e.name === "private.message.create";
+          functionArgs.isPrivate = e.name === 'private.message.create';
         }
 
-        if (
-          (functionName === "RunOpencode" || functionName === "RunCodex") &&
-          functionArgs &&
-          typeof functionArgs === "object"
-        ) {
-          functionArgs.userID = String(e.UserId || "");
+        if ((functionName === 'RunOpencode' || functionName === 'RunCodex') && functionArgs && typeof functionArgs === 'object') {
+          functionArgs.userID = String(e.UserId || '');
         }
 
         // 子agent绑定真实会话与用户：通知目标和结果回传都以真实事件为准
-        if (
-          functionName === "SubAgent" &&
-          functionArgs &&
-          typeof functionArgs === "object"
-        ) {
-          functionArgs.userID = String(e.UserId || "");
+        if (functionName === 'SubAgent' && functionArgs && typeof functionArgs === 'object') {
+          functionArgs.userID = String(e.UserId || '');
           functionArgs.platform = e.Platform;
           functionArgs.spaceId = e.SpaceId;
-          functionArgs.isPrivate = e.name === "private.message.create";
+          functionArgs.isPrivate = e.name === 'private.message.create';
         }
 
-        if (
-          functionName === "XianyuGame" &&
-          functionArgs &&
-          typeof functionArgs === "object"
-        ) {
+        if (functionName === 'XianyuGame' && functionArgs && typeof functionArgs === 'object') {
           // 覆盖式注入真实会话作用域：AI 新建的扫雷对局写入该作用域，
           // 而不是依赖上一次 #扫雷 留下的旧会话。
           functionArgs.session = buildXianyuGameSession(e);
@@ -608,7 +506,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
           console.error(`未找到函数：${functionName}`);
           functionResult = {
             ok: false,
-            error: `未找到函数：${functionName}`,
+            error: `未找到函数：${functionName}`
           };
         } else {
           try {
@@ -620,53 +518,39 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
             console.error(`工具执行失败：${functionName}`, err);
             functionResult = {
               ok: false,
-              error: err?.message || String(err) || "工具执行失败",
+              error: err?.message || String(err) || '工具执行失败'
             };
           }
         }
 
-        if (
-          functionName === "GenerateSpeech" ||
-          functionName === "MiniMaxVoice" ||
-          functionName === "DsTtsSpeak"
-        ) {
+        if (functionName === 'GenerateSpeech' || functionName === 'MiniMaxVoice' || functionName === 'DsTtsSpeak') {
           await sendSpeechToolResult(message, functionResult);
         }
 
         const toolContent = isImageUrlToolContent(functionResult)
-          ? "图片已转换，图片内容见下一条输入。"
-          : JSON.stringify(
-              annotatePermissionBoundary(
-                typeof functionResult === "undefined"
-                  ? { ok: true, result: null }
-                  : functionResult,
-              ),
-            );
+          ? '图片已转换，图片内容见下一条输入。'
+          : JSON.stringify(annotatePermissionBoundary(typeof functionResult === 'undefined' ? { ok: true, result: null } : functionResult));
 
         // 把工具执行结果作为 tool role 消息加回对话（仅保留合法字段）
         const toolMessage = {
-          role: "tool",
+          role: 'tool',
           tool_call_id: toolCall.id,
           name: functionName,
-          content: toolContent,
+          content: toolContent
         };
         messages.push(toolMessage);
         toolMessages.push(toolMessage);
         if (isImageUrlToolContent(functionResult)) {
           const imageMessage = {
-            role: "user" as const,
-            content: functionResult,
+            role: 'user' as const,
+            content: functionResult
           };
           messages.push(imageMessage);
           toolMessages.push(imageMessage);
         }
       }
 
-      await redisClient.addAIChatHistoryBatch(e.guid, [
-        ...(!userMessagePersisted ? [usermessage] : []),
-        responseMessage,
-        ...toolMessages,
-      ]);
+      await redisClient.addAIChatHistoryBatch(e.guid, [...(!userMessagePersisted ? [usermessage] : []), responseMessage, ...toolMessages]);
       userMessagePersisted = true;
 
       messages = redisClient.sanitizeChatMessages(messages);
@@ -679,13 +563,13 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
           model: config.model,
           messages: messages,
           tools: turnTools.getTurnTools(),
-          tool_choice: "auto",
-        }),
+          tool_choice: 'auto'
+        })
       });
 
       // 检查是否还有工具调用需要处理
       if (!res.choices || res.choices.length === 0) {
-        log("AI未返回内容");
+        log('AI未返回内容');
         return;
       }
       // 达到上限时 finishResponse 会再清掉 tool_calls，这里只负责解析/剥离文本标记
@@ -697,23 +581,20 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     }
 
     // 如果没有工具调用，处理最终回复
-    let reply =
-      stripTextToolCallMarkup(String(res.choices?.[0]?.message?.content || "")).trim() ||
-      `${botName}:[]`;
+    let reply = stripTextToolCallMarkup(String(res.choices?.[0]?.message?.content || '')).trim() || `${botName}:[]`;
     reply = removePublicIpFromOutput(reply, e.IsMaster === true);
     if (reply === `${botName}:[]`) {
-      log("AI选择不回复");
+      log('AI选择不回复');
       return;
     }
 
-    console.log("AI回复:\n", reply);
+    console.log('AI回复:\n', reply);
 
     // 处理消息
     // 提取ai发送的消息有多少条
-    const replyMessages = reply.split(new RegExp(`${botName}:`, "g")).slice(1);
+    const replyMessages = reply.split(new RegExp(`${botName}:`, 'g')).slice(1);
 
-    const replymessages: { text: string; images: string[]; audios: string[] }[] =
-      [];
+    const replymessages: { text: string; images: string[]; audios: string[] }[] = [];
 
     for (const replyMessage of replyMessages) {
       // 从消息中提取图片
@@ -746,12 +627,9 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
 
       // 组合消息,添加到replymessages数组中
       replymessages.push({
-        text: replyMessage
-          .replace(imageRegex, "")
-          .replace(audioRegex, "")
-          .trim(),
+        text: replyMessage.replace(imageRegex, '').replace(audioRegex, '').trim(),
         images: imgUrls,
-        audios: audioUrls,
+        audios: audioUrls
       });
     }
 
@@ -759,7 +637,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
     if (!userMessagePersisted) await redisClient.addAIChatHistory(e.guid, usermessage);
     await redisClient.addAIChatHistory(e.guid, {
       ...res.choices?.[0].message,
-      content: reply,
+      content: reply
     });
 
     // 处理消息
@@ -774,31 +652,24 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
         let finalImg: string | null = img;
 
         // 👉 scbbs 平台处理（下载再上传）
-        if (e.Platform == "scbbs" && isNetworkImage) {
-          const uploadedUrl = await uploadImageToR2(
-            img.replace(
-              "https://imgen.x.ai",
-              value.xaiImgProxy || "https://imgen.x.ai",
-            ),
-          );
+        if (e.Platform == 'scbbs' && isNetworkImage) {
+          const uploadedUrl = await uploadImageToR2(img.replace('https://imgen.x.ai', value.xaiImgProxy || 'https://imgen.x.ai'));
           finalImg = uploadedUrl || null;
         }
 
         // 👉 审核逻辑（只在开启时执行）
-        if (isOpenR18 !== "1" && finalImg) {
+        if (isOpenR18 !== '1' && finalImg) {
           try {
-            if (res?.conclusion === "不合规") {
+            if (res?.conclusion === '不合规') {
               components.push(ImageFile(errorimg));
               continue;
             }
-          } catch (err) {}
+          } catch {}
         }
 
         // 👉 正常图片逻辑
         if (finalImg) {
-          const imageComponent = isNetworkImage
-            ? ImageURL(finalImg)
-            : ImageFile(finalImg);
+          const imageComponent = isNetworkImage ? ImageURL(finalImg) : ImageFile(finalImg);
           components.push(imageComponent);
         } else {
           // 上传失败 fallback
@@ -807,7 +678,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
       }
 
       for (const audioUrl of audios) {
-        const url = String(audioUrl || "").trim();
+        const url = String(audioUrl || '').trim();
         if (/^https?:\/\//.test(url)) {
           components.push(Audio(url));
         }
@@ -815,14 +686,14 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ""}
 
       // 随机 1-3 秒延迟
       const delay = Math.random() * 2000 + 1000;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise(resolve => setTimeout(resolve, delay));
 
       await message.send(format(...components));
     }
     return;
   } catch (error) {
     const reason = formatAIError(error);
-    console.error("AI 回复失败", reason);
+    console.error('AI 回复失败', reason);
     await message.send(format(Text(reason)));
   }
 });

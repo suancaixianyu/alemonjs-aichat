@@ -1,4 +1,4 @@
-import { AGENT_SWITCH_COMMAND } from "@src/api/group-full-access";
+import { AGENT_SWITCH_COMMAND } from '@src/api/group-full-access';
 
 // 路由与处理器共用完整匹配规则，指令正文中引用的其他命令不参与派发。
 export const settingCommands = {
@@ -15,7 +15,7 @@ export const settingCommands = {
   affection: /^([#/])(开启|启用|关闭|禁用)好感度$/i,
   chat: /^([#/])(开启|关闭)(全部)?聊天$/i,
   imageHost: /^([#/])(开启|关闭)图床$/i,
-  imageRelay: /^[#\/](开启|关闭)图片中转$/,
+  imageRelay: /^[#/](开启|关闭)图片中转$/,
   proxy: /^([#/])(开启|关闭)代理$/i,
   toolProxy: /^([#/])(开启|关闭)工具代理$/i,
   toolSearchMode: /^([#/])工具搜索模式(动态|全量)$/i,
@@ -54,7 +54,7 @@ export const settingCommands = {
   toolContent: /^([#/])(开启|关闭)工具调用内容$/i,
   namedTool: /^([#/])(开启|关闭)工具(.*)$/i,
   renderPrecision: /^([#/])设置渲染精度\s*(中|高|超高)$/i,
-  agent: AGENT_SWITCH_COMMAND,
+  agent: AGENT_SWITCH_COMMAND
 };
 
 export const mediaCommands = {
@@ -67,10 +67,10 @@ export const mediaCommands = {
   video: /^[/#](?:ai)?生成视频([\s\S]*)$/i,
   query: /^[/#](?:ai)?查询(.*)$/i,
   describe: /^[/#]看魔法$/,
-  convert: /^[/#]转图片$/,
+  convert: /^[/#]转图片$/
 };
 
 export const affectionCommands = {
   view: /^[/#](?:查看)?好感度?$/,
-  reset: /^[/#](?:重置|清空)(?:全部|所有)?好感度?$/,
+  reset: /^[/#](?:重置|清空)(?:全部|所有)?好感度?$/
 };

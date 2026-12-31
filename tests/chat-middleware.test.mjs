@@ -2,7 +2,6 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 class OneBot {}
-class Scbbs {}
 class Bubble {}
 const config = {
   getBotInfoSwitch: async () => "1",
@@ -13,12 +12,11 @@ const config = {
 };
 mock.module(new URL("../lib/config.js", import.meta.url).href, { defaultExport: config });
 mock.module("@alemonjs/onebot", { namedExports: { API: OneBot } });
-mock.module("@alemonjs/scbbs", { namedExports: { API: Scbbs } });
 mock.module("@alemonjs/bubble", { namedExports: { API: Bubble } });
 mock.module("alemonjs", { namedExports: {
   Text: (v) => v, format: (...parts) => parts.join(""),
   useClient: (e, api) => {
-    assert.equal(api, { onebot: OneBot, scbbs: Scbbs, bubble: Bubble }[e.Platform]);
+    assert.equal(api, { onebot: OneBot, bubble: Bubble }[e.Platform]);
     return [e.client];
   },
   useMessage: (e) => [{ send: async (text) => e.sent.push(text) }],

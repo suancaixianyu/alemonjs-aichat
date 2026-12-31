@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import dns from "node:dns/promises";
 
 import {
   convertToImageUrlContent,
@@ -7,7 +8,8 @@ import {
 } from "../lib/api/image-url-tool.js";
 import { convertCapiMessagesToRapiInput } from "../lib/response/zreply/rapi.js";
 
-test("远程图片直链转换为 image_url 内容", async () => {
+test("远程图片直链转换为 image_url 内容", async (t) => {
+  t.mock.method(dns, "lookup", async () => [{ address: "93.184.216.34", family: 4 }]);
   const result = await convertToImageUrlContent("https://example.com/a.png");
   assert.deepEqual(result, [
     { type: "image_url", image_url: { url: "https://example.com/a.png" } },

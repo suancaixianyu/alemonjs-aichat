@@ -191,9 +191,10 @@ for (const base of [
       assert.equal(resolved.pathname, `${base}/_jsxp_file`);
       assert.equal((await fetch(resolved)).status, 200);
     }
-    const localImage = fileURLToPath(
-      new URL("../lib/assets/error.png.js", import.meta.url),
-    );
+    const files = await readdir(new URL("../lib/assets/", import.meta.url));
+    const image = files.find(name => /^error(?:-[\w-]+)?\.png$/.test(name));
+    assert.ok(image);
+    const localImage = fileURLToPath(new URL(`../lib/assets/${image}`, import.meta.url));
     assert.equal(
       (
         await request(

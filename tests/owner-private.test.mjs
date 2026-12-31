@@ -9,7 +9,7 @@ import { bindOwnerPrivateToolCall, credentialOwnerFromEvent, toolCallForDisplay,
 const owner = { IsMaster: true, name: "private.message.create", UserId: "owner-1", Platform: "test", guid: "private-owner" };
 
 test("凭据加密持久化、跨实例复用、身份隔离、替换及删除", (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aichat-vault-test-"));
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "aichat-vault-test-"));
   t.after(() => {
     assert.equal(path.dirname(directory), fs.realpathSync(os.tmpdir()));
     fs.rmSync(directory, { recursive: true });
@@ -38,7 +38,7 @@ test("凭据加密持久化、跨实例复用、身份隔离、替换及删除",
 });
 
 test("密文损坏和密钥丢失时停止，不覆盖旧凭据", (t) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "aichat-vault-test-"));
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "aichat-vault-test-"));
   t.after(() => {
     assert.equal(path.dirname(directory), fs.realpathSync(os.tmpdir()));
     fs.rmSync(directory, { recursive: true });

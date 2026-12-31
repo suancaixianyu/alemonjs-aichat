@@ -1,12 +1,18 @@
 {
   "compilerOptions": {
-    "baseUrl": ".",
     "allowImportingTsExtensions": false,
     "moduleResolution": "bundler",
     "paths": {
-      "@src/*": ["./src/*"]
+      "@src/*": [
+        "./src/*"
+      ]
     }
   },
-  "include": ["src/**/*", "jsxp.config.tsx"],
+  "include": [
+    "src/**/*",
+    "jsxp.config.tsx",
+    "app.ts",
+    "lvy.config.ts"
+  ],
   "extends": "lvyjs/tsconfig.json"
 }
