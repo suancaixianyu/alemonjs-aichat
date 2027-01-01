@@ -354,14 +354,14 @@ const AppStyle = () => (
 
     :root {
       color-scheme: light;
-      --bg: #f8f8f6;
+      --bg: #f5f7fb;
       --surface: #ffffff;
-      --surface-soft: #f6f5f2;
-      --border: #e9e7e2;
-      --text: #27231e;
-      --muted: #665e51;
-      --strong: #27231e;
-      --accent: #8e4b13;
+      --surface-soft: #f1f4f9;
+      --border: #e5eaf1;
+      --text: #202a39;
+      --muted: #58687e;
+      --strong: #202a39;
+      --accent: #216fd1;
       --green: #2c7a4b;
       --amber: #b45309;
       --violet: #6d28d9;
@@ -502,7 +502,7 @@ const AppStyle = () => (
 
     .nav-link.active {
       color: var(--accent);
-      background: #f8ecde;
+      background: #e3efff;
     }
 
     .stats {
@@ -855,11 +855,11 @@ const AppStyle = () => (
     }
 
     .source-note {
-      border: 1px solid #e9e7e2;
+      border: 1px solid #e5eaf1;
       border-radius: 8px;
       padding: 10px 12px;
       color: var(--accent);
-      background: #f8ecde;
+      background: #e3efff;
       font-size: 13px;
       line-height: 1.6;
     }
@@ -930,7 +930,7 @@ const AppStyle = () => (
       border-radius: 8px;
       padding: 12px;
       color: #dbeafe;
-      background: #27231e;
+      background: #202a39;
       line-height: 1.55;
       resize: vertical;
       font-family: "Cascadia Code", Consolas, monospace;
@@ -1714,6 +1714,31 @@ const AppStyle = () => (
         flex: 1;
       }
     }
+    .shell>.header{display:flex;flex-direction:row;align-items:center;background:linear-gradient(105deg,#277ae0,#65a9f4);color:white;border-radius:13px;padding:10px 18px}
+    .header .brand h1,.header .meta{color:white}
+    .header .nav{width:auto;flex-shrink:0;background:#ffffff29;border:none}
+    .header .nav-link{color:white;white-space:nowrap}
+    .header .nav-link.active{background:white;color:#216fd1}
+    .chat-shell>.header{border-radius:0;margin:0;height:54px}
+    .chat-shell .chat-panel{min-height:0}
+    .chat-shell :is(.chat-layout,.chat-main,.chat-config-panel-desktop){height:calc(100vh - 54px);height:calc(100dvh - 54px)}
+    .chat-main .messages{background:#f5f7fb}
+    .messages .message:not(.user,.system){align-self:flex-start;background:white;padding:13px 17px;border-radius:4px 15px 15px;width:fit-content;max-width:min(85%,800px)}
+    .messages .message.user{background:#daebff;border-radius:15px 4px 15px 15px}
+    .chat-main .composer-row{border-radius:14px;box-shadow:none}
+    .chat-main .composer-row:focus-within{border-color:var(--accent)}
+    [data-filter]{padding:10px 12px;width:100%;border-radius:9px;background:var(--surface-soft);border:1px solid var(--border)}
+    [data-count]{color:var(--muted);font-size:13px}
+    [data-count]:empty,.group-row[hidden],.ai-row[hidden]{display:none}
+    .config-index{display:flex;gap:10px;overflow:auto;padding:10px 14px;border-block:1px solid var(--border)}
+    .config-index a{white-space:nowrap;background:#eaf3ff;color:var(--accent);border-radius:8px;font-size:13px;padding:8px 12px;text-decoration:none}
+    .config-index a:hover{background:#daeaff}
+    .config-layout .section{min-width:0}
+    @media(max-width:600px){
+      .shell>.header{gap:6px;padding:8px 10px}.header .meta,.header .logo{display:none}
+      .header .brand h1{font-size:16px}.header .nav-link{padding:7px 11px}
+      .panel-head{flex-wrap:wrap}.chat-main .messages{padding-inline:12px}
+    }
   `}</style>
 );
 
@@ -1777,15 +1802,21 @@ const ConfigPage = ({
         <div className='panel-head'>
           <div className='panel-title'>配置管理</div>
           <div className='toolbar'>
-            <button className='subtle'>重载</button>
-            <button className='subtle'>校验</button>
-            <button className='primary'>保存</button>
+            <button className='subtle' type='button' data-reload>
+              重新加载
+            </button>
           </div>
         </div>
         {panelMessage ? <div className={`notice ${panelStatus === 'error' ? 'error' : 'success'}`}>{panelMessage}</div> : null}
+        <nav className='config-index' aria-label='配置分类'>
+          <a href='#groups'>群聊配置</a>
+          <a href='#models'>模型管理</a>
+          <a href='#redis-data'>Redis 数据</a>
+          <a href='#config-file'>配置文件</a>
+        </nav>
         <div className='config-layout'>
           <div className='section'>
-            <details className='group-manager' open={restoreGroupListOpen || groupConfigs.length <= 3}>
+            <details id='groups' className='group-manager' open={restoreGroupListOpen || groupConfigs.length <= 3}>
               <summary className='group-manager-summary'>
                 <div className='summary-title'>
                   <span className='summary-main'>群配置</span>
@@ -1830,6 +1861,8 @@ const ConfigPage = ({
                   </button>
                 </div>
               </PanelForm>
+              <input type='search' data-filter='group' aria-label='查找群配置' placeholder='搜索群 ID 或当前模型' />
+              <p role='status' data-count='group'></p>
               <div className='group-list'>
                 {groupConfigs.length ? (
                   groupConfigs.map(group => (
@@ -1914,14 +1947,14 @@ const ConfigPage = ({
           </div>
 
           <div className='section'>
-            <h2 className='section-title'>当前预览</h2>
+            <h2 className='section-title'>模型预览 · 切换预览不会更改群配置</h2>
             <div className='field-grid'>
               <div className='field'>
                 <label htmlFor='current-ai'>当前AI</label>
                 <select id='current-ai' defaultValue={selectedAI}>
                   {aiConfigs.length ? (
                     aiConfigs.map(item => (
-                      <option key={item.name} value={item.name}>
+                      <option data-model={item.model} key={item.name} value={item.name}>
                         {item.displayName}
                       </option>
                     ))
@@ -1932,19 +1965,11 @@ const ConfigPage = ({
               </div>
               <div className='field'>
                 <label htmlFor='model'>模型</label>
-                <input id='model' defaultValue={selectedModel} />
-              </div>
-              <div className='field'>
-                <label htmlFor='context'>上下文长度</label>
-                <input id='context' defaultValue='512k' />
-              </div>
-              <div className='field'>
-                <label htmlFor='master'>管理员</label>
-                <input id='master' defaultValue='3501869534' />
+                <input id='model' readOnly defaultValue={selectedModel} />
               </div>
             </div>
 
-            <details className='ai-manager' open={restoreAiListOpen || aiConfigs.length <= 3}>
+            <details id='models' className='ai-manager' open={restoreAiListOpen || aiConfigs.length <= 3}>
               <summary className='ai-manager-summary'>
                 <div className='summary-title'>
                   <span className='summary-main'>AI列表</span>
@@ -1963,8 +1988,12 @@ const ConfigPage = ({
               </div>
               {redisError ? <div className='error-note'>Redis读取失败：{redisError}</div> : null}
               <div className='ai-manager-actions'>
-                <button className='subtle'>添加AI</button>
+                <p className='source-note'>
+                  添加 AI 请向机器人私聊发送 <code>#添加ai</code>，完成后重新加载列表。
+                </p>
               </div>
+              <input type='search' data-filter='ai' aria-label='查找模型' placeholder='搜索名称、模型或主机' />
+              <p role='status' data-count='ai'></p>
               <div className='ai-list'>
                 {aiConfigs.length ? (
                   aiConfigs.map(item => (
@@ -1999,19 +2028,19 @@ const ConfigPage = ({
                         <div className='ai-fields'>
                           <div className='field'>
                             <label htmlFor={`ai-name-${item.name}`}>AI名称</label>
-                            <input id={`ai-name-${item.name}`} defaultValue={item.name} />
+                            <input readOnly id={`ai-name-${item.name}`} defaultValue={item.name} />
                           </div>
                           <div className='field'>
                             <label htmlFor={`ai-host-${item.name}`}>主机地址 host</label>
-                            <input id={`ai-host-${item.name}`} defaultValue={item.host} />
+                            <input readOnly id={`ai-host-${item.name}`} defaultValue={item.host} />
                           </div>
                           <div className='field'>
                             <label htmlFor={`ai-key-${item.name}`}>api_key</label>
-                            <input id={`ai-key-${item.name}`} type='password' defaultValue={item.key} />
+                            <input readOnly id={`ai-key-${item.name}`} type='password' defaultValue={item.key} />
                           </div>
                           <div className='field'>
                             <label htmlFor={`ai-model-${item.name}`}>模型</label>
-                            <input id={`ai-model-${item.name}`} defaultValue={item.model} />
+                            <input readOnly id={`ai-model-${item.name}`} defaultValue={item.model} />
                           </div>
                         </div>
                       </div>
@@ -2023,11 +2052,15 @@ const ConfigPage = ({
               </div>
             </details>
 
-            <h2 className='section-title'>Redis数据预览</h2>
-            <textarea className='editor' spellCheck={false} defaultValue={createRedisPreview(aiConfigs, currentAI, redisError)} />
+            <h2 id='redis-data' className='section-title'>
+              Redis数据预览
+            </h2>
+            <textarea readOnly className='editor' spellCheck={false} defaultValue={createRedisPreview(aiConfigs, currentAI, redisError)} />
 
-            <h2 className='section-title'>配置文件</h2>
-            <textarea className='editor' spellCheck={false} defaultValue={configValue} />
+            <h2 id='config-file' className='section-title'>
+              配置文件示例 · 只读
+            </h2>
+            <textarea readOnly className='editor' spellCheck={false} defaultValue={configValue} />
           </div>
         </div>
       </section>
@@ -2185,6 +2218,33 @@ const PanelStateScript = ({ restoreScrollY }: { restoreScrollY?: number }) => (
     dangerouslySetInnerHTML={{
       __html: `
 (function () {
+  document.querySelectorAll(".config-index a").forEach(function(link){
+    link.addEventListener("click",function(){
+      var target = document.querySelector(link.hash);
+      if(target && target.tagName === "DETAILS") target.open = true;
+    });
+  });
+  document.querySelectorAll("[data-filter]").forEach(function (input) {
+    input.addEventListener("input", function () {
+      var kind = input.dataset.filter;
+      var query = input.value.trim().toLowerCase();
+      var matches = 0;
+      document.querySelectorAll("." + kind + "-row").forEach(function (row) {
+        var title = row.querySelector("summary").textContent;
+        row.hidden = !(title + " " + (row.dataset.guid || row.dataset.aiName || "")).toLowerCase().includes(query);
+        if (!row.hidden) matches++;
+      });
+      document.querySelector('[data-count="' + kind + '"]').textContent = !query ? "" : matches ? "找到 " + matches + " 项" : "没有匹配结果";
+    });
+  });
+  var reload = document.querySelector("[data-reload]");
+  if (reload) reload.addEventListener("click", function () {
+    if (window.confirm("重新加载会丢弃未提交的修改，继续吗？")) window.location.reload();
+  });
+  var picker = document.querySelector("#current-ai");
+  if (picker) picker.addEventListener("change", function () {
+    document.querySelector("#model").value = picker.selectedOptions[0].dataset.model || "";
+  });
   var restoreScrollY = ${Number.isFinite(restoreScrollY) ? restoreScrollY : 'null'};
 
   function upsertHidden(form, name, value) {
@@ -2547,7 +2607,7 @@ const PanelChatScript = () => (
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (!textarea) return;
+    if (!textarea || (sendButton && sendButton.disabled)) return;
     var text = textarea.value.trim();
     if (!text) return;
 
@@ -2580,6 +2640,10 @@ const PanelChatScript = () => (
       }
       await readEventStream(response);
     } catch (error) {
+      if (!textarea.value) {
+        textarea.value = text;
+        resizeTextarea();
+      }
       createMessage({
         from: "system",
         name: "系统",
@@ -2636,8 +2700,8 @@ export default function PanelPreview({
             <div className='brand'>
               <div className='logo'>AI</div>
               <div>
-                <h1>AlemonJS Aichat</h1>
-                <div className='meta'>网页控制台</div>
+                <h1>AI Chat</h1>
+                <div className='meta'>对话工作台</div>
               </div>
             </div>
             {renderNav(page)}
