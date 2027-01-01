@@ -64,6 +64,7 @@
     "lvyjs-plugin-postcss": "^0.2.0",
     "pm2": "^5",
     "prettier": "^3.5.3",
+    "sharp": "^0.34.5",
     "tailwindcss": "3",
     "tsx": "^4.23.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
@@ -123,8 +124,8 @@
     "playwright-core": "^1.59.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "sharp": "^0.34.5",
     "systeminformation": "^5.30.5",
+    "wasm-vips": "0.0.20",
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   }

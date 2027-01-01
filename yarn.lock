@@ -7738,6 +7738,11 @@ vizion@~2.2.1:
     ini "^1.3.5"
     js-git "^0.7.8"
 
+wasm-vips@0.0.20:
+  version "0.0.20"
+  resolved "https://registry.npmmirror.com/wasm-vips/-/wasm-vips-0.0.20.tgz#a692c7def23117676ee23306bb359f00b314ac3c"
+  integrity sha512-d0fjl5JmMcVvSB6viiBalcNbcdiXnfImxUlCobMOqevcAWtoLo4l+KI27JKbR0Exd60HF+9wBBNTlC9AImHvfg==
+
 web-streams-polyfill@4.0.0-beta.3:
   version "4.0.0-beta.3"
   resolved "https://registry.npmmirror.com/web-streams-polyfill/-/web-streams-polyfill-4.0.0-beta.3.tgz#2898486b74f5156095e473efe989dcf185047a38"

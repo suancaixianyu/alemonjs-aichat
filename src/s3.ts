@@ -2,7 +2,7 @@ import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import fs from 'fs/promises';
 import path from 'path';
 import mime from 'mime-types';
-import sharp from 'sharp'; // 需要安装: npm install sharp
+import { preprocessImage } from './preprocess-image';
 import { getAiChatConfigValue } from './config/app';
 import { getOpenAIProxyFetch } from './api/openaiProxy';
 import {
@@ -52,147 +52,13 @@ const buildR2ObjectKey = (key: string | undefined, _fallbackBaseName: string, ex
 /**
  * 图片处理选项
  */
-interface ImageProcessOptions {
+export interface ImageProcessOptions {
   maxWidth?: number; // 最大宽度，默认 1920
   maxHeight?: number; // 最大高度，默认 1080
   quality?: number; // 质量，默认 80 (1-100)
   format?: 'webp' | 'png' | 'jpeg'; // 输出格式，默认 webp
   animatedBehavior?: 'error' | 'first-frame' | 'keep'; // 动图处理方式：报错/取第一帧/保持原样（默认取第一帧）
 }
-
-/**
- * 判断是否为动画图片并获取信息
- * @param buffer 图片buffer
- * @returns 动画状态和帧数
- */
-const getImageAnimationInfo = async (
-  buffer: Buffer
-): Promise<{
-  isAnimated: boolean;
-  frameCount?: number;
-}> => {
-  try {
-    const metadata = await sharp(buffer, { animated: true }).metadata();
-    // 对于GIF，pages > 1 表示动画
-    // 对于WebP，pages > 1 表示动画
-    const isAnimated = (metadata.pages && metadata.pages > 1) || false;
-    return {
-      isAnimated,
-      frameCount: metadata.pages
-    };
-  } catch {
-    return {
-      isAnimated: false
-    };
-  }
-};
-
-/**
- * 预处理图片：转换格式、压缩、处理动图
- * @param buffer 原始图片buffer
- * @param options 处理选项
- * @returns 处理后的buffer和新的contentType
- */
-const preprocessImage = async (
-  buffer: Buffer,
-  options: ImageProcessOptions = {}
-): Promise<{
-  buffer: Buffer;
-  contentType: string;
-  format: string;
-  wasAnimated: boolean;
-}> => {
-  const {
-    maxWidth = 1920,
-    maxHeight = 1080,
-    quality = 80,
-    format = 'webp',
-    animatedBehavior = 'first-frame' // 默认取第一帧
-  } = options;
-
-  // 检查是否为动画
-  const { isAnimated, frameCount } = await getImageAnimationInfo(buffer);
-
-  // 是否需要保留全部帧（动图）
-  let preserveAnimation = false;
-
-  // 处理动图
-  if (isAnimated) {
-    console.log(`检测到动图，共 ${frameCount} 帧，处理方式: ${animatedBehavior}`);
-
-    if (animatedBehavior === 'error') {
-      throw new Error(`不支持上传动画图片 (共 ${frameCount} 帧)`);
-    }
-
-    if (animatedBehavior === 'keep') {
-      // 保持动图格式：后续 sharp 处理需要带上 animated，否则只会输出第一帧
-      console.log('保持动图格式');
-      preserveAnimation = true;
-    }
-
-    if (animatedBehavior === 'first-frame') {
-      // 取第一帧 - 使用 sharp 的提取功能
-      console.log('提取第一帧作为静态图片');
-
-      // 对于动图，提取第一帧
-      const firstFrameBuffer = await sharp(buffer, {
-        animated: true,
-        pages: 1 // 只取第一页
-      })
-        .resize(maxWidth, maxHeight, {
-          fit: 'inside',
-          withoutEnlargement: true
-        })
-        .toBuffer();
-
-      buffer = firstFrameBuffer;
-    }
-  }
-
-  try {
-    // 使用sharp处理图片；保留动图时必须开启 animated，否则只会输出第一帧
-    const sharpInstance = sharp(buffer, preserveAnimation ? { animated: true } : {}).resize(maxWidth, maxHeight, {
-      fit: 'inside', // 保持宽高比
-      withoutEnlargement: true // 不放大图片
-    });
-
-    // 根据目标格式进行处理
-    let processedBuffer: Buffer;
-    let finalContentType: string;
-
-    switch (format) {
-      case 'webp':
-        processedBuffer = await sharpInstance.webp({ quality }).toBuffer();
-        finalContentType = 'image/webp';
-        break;
-
-      case 'png':
-        processedBuffer = await sharpInstance
-          .png({
-            compressionLevel: 9,
-            quality: quality
-          })
-          .toBuffer();
-        finalContentType = 'image/png';
-        break;
-
-      case 'jpeg':
-      default:
-        processedBuffer = await sharpInstance.jpeg({ quality, mozjpeg: true }).toBuffer();
-        finalContentType = 'image/jpeg';
-    }
-
-    return {
-      buffer: processedBuffer,
-      contentType: finalContentType,
-      format,
-      wasAnimated: isAnimated
-    };
-  } catch (error) {
-    console.error('图片处理失败:', error);
-    throw new Error('图片格式不支持或处理失败');
-  }
-};
 
 /**
  * 从各种源获取图片buffer
