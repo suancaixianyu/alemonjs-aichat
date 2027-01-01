@@ -1,6 +1,6 @@
 {
   "name": "alemonjs-aichat",
-  "version": "1.0.137",
+  "version": "1.0.136",
   "description": "alemonjs-aichat",
   "author": "suancaixianyu",
   "license": "MIT",
@@ -80,7 +80,7 @@
     "compromise": "14",
     "exceljs": "4.4.0",
     "https-proxy-agent": "^7.0.6",
-    "jsxp": "^1.5.1",
+    "jsxp": "^1.6.0",
     "koa": "^3.2.0",
     "koa-router": "^14.0.0",
     "koa-send": "^5.0.1",
@@ -99,5 +99,5 @@
     "ws": "^8.22.0",
     "zod": "^4.3.6"
   },
-  "gitHead": "b2ea430fe4f4a63cb97768331749fc09e9e9c4d1"
+  "gitHead": "2ddf66788f2752daced804dc3212ae5394bc31c7"
 }
