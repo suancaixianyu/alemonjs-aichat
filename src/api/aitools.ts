@@ -1196,7 +1196,7 @@ export const tools: ChatCompletionTool[] = [
           data: {
             type: 'string',
             description:
-              '记忆内容。append user 时只传本轮新增的详细记录，必须写清说话者昵称或ID、说过的内容、涉及对象和必要上下文，尽量保留原话信息，不要自行添加时间，时间由服务端附加。set user 时传完整替换内容。get user 时可留空；get chatHistory 时，留空返回摘要列表，传入 guid:id 获取归档详情，传入 search:关键词 搜索相关历史归档。'
+              '记忆内容。append user 时只传本轮新增的详细记录，必须写清说话者昵称或ID、说过的内容、涉及对象和必要上下文，尽量保留原话信息，不要自行添加时间，时间由服务端附加。set user 时传完整替换内容。get user 时可留空；get chatHistory 时，仅限当前会话，留空返回摘要列表，传入 guid:id 获取归档详情，传入 search:关键词 搜索相关历史归档。'
           }
         },
         required: ['userID', 'operation', 'dataType']
@@ -3641,21 +3641,25 @@ export const availableTools = {
         return { success: true, data: userData };
       }
       if (dataType === 'chatHistory') {
+        if (!guid) return { success: false, error: '缺少当前会话' };
         if (!data) {
-          const summaryList = await redisClient.getSummaryList();
+          const summaryList = (await redisClient.listArchivedChatRecords(guid))
+            .filter(record => record.guid === guid)
+            .map(record => ({ id: guid + ":" + record.id, summary: record.summary }));
           return { success: true, data: summaryList };
         }
 
         if (data.startsWith('search:')) {
           const query = data.slice('search:'.length).trim();
           const records = await redisClient.searchArchivedChatRecords(query, {
-            limit: 10
+            guid,
+            limit: 3
           });
-          return { success: true, data: records };
+          return { success: true, data: records.filter(record => record.guid === guid) };
         }
 
-        const [guid, id] = data.split(':') || [];
-        if (guid && id) {
+        const [targetGuid, id] = data.split(':');
+        if (targetGuid === guid && id) {
           const record = await redisClient.getArchivedChatRecord(guid, id);
           if (record) {
             return { success: true, data: record };

@@ -129,3 +129,15 @@ test("不同群、不同平台互不串记录", async () => {
   );
   assert.deepEqual(await db.getChatContext("g-a", "kook"), []);
 });
+
+test("旧回复中的预检索内容不会回传模型，用户原文和存档不变", () => {
+  const history = [
+    { role: "user", content: "系统预检索记忆是什么意思" },
+    { role: "assistant", content: "## 系统预检索记忆\nsecret" },
+    { role: "assistant", content: [{ type: "text", text: "用户长期记忆（优先展示最近记录）: secret" }] },
+  ];
+  const messages = db.sanitizeChatMessages(history);
+  assert.deepEqual(messages[0], history[0]);
+  assert.doesNotMatch(JSON.stringify(messages), /secret/);
+  assert.match(history[1].content, /secret/);
+});

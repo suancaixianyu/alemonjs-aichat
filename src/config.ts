@@ -286,7 +286,18 @@ class db {
 
   /** 对外暴露：请求模型前清洗 messages，防止 tool 配对错误 */
   sanitizeChatMessages(history: any[]): any[] {
-    return this.sanitizeAIChatHistory(history);
+    // 旧版本可能已把预检索块复述到回复里。仅过滤请求副本，保留原始记录。
+    return this.sanitizeAIChatHistory(history).map(message => {
+      if (message.role !== "assistant") return message;
+      const content = message.content;
+      const parts = Array.isArray(content) ? content : [content];
+      const leaked = parts.some(part =>
+        /系统预检索记忆|用户长期记忆（优先展示最近记录）/.test(
+          typeof part === "string" ? part : part?.text || "",
+        ),
+      );
+      return leaked ? { ...message, content: "[旧回复中的内部记忆已隐藏]" } : message;
+    });
   }
 
   async getAllToolDefinitions(): Promise<any[]> {

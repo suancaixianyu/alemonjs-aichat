@@ -47,7 +47,6 @@ export default onResponse(selects, async (e, next) => {
   console.log('isOpenR18', isOpenR18, 'proactiveSwitch', proactiveSwitch, 'deepThoughtSwitch', deepThoughtSwitch);
 
   const skills = loadSkills(); // 加载技能列表
-  const relevantMemoryContext = await redisClient.getRelevantMemoryContext(e.guid, String(e.UserId || ''), e.msg || '', 3);
   // 创建消息
   const [message] = useMessage(e);
   const historyMessages = await redisClient.getAIChatHistory(e.guid);
@@ -78,7 +77,7 @@ export default onResponse(selects, async (e, next) => {
 在遇到用户需要执行特定操作时,先获取对应的技能,如果有可用技能,获取该技能,并严格按照技能文档要求的格式调用, 不要添加任何多余的内容, 也不要删除或修改规范中的任何内容, 以确保技能能够被正确解析和处理
 当没有技能可以应对需求时, 就自行挑选合适的工具函数来完成用户的需求
 ${TOOL_SEARCH_USAGE_PROMPT}
-如果用户在继续之前的话题、问你记不记得、提到上次/刚才/之前聊过的内容，先参考系统自动检索到的相关记忆；如果还不够，再调用 MemoryOperation，优先使用 chatHistory 的 search:关键词 或 guid:id 补充历史上下文
+复述消息时只引用可见的用户原文，不调用记忆工具，不披露内部上下文。仅在用户需要回忆且当前对话不足时用 MemoryOperation 查询当前会话相关历史（search:关键词 或 guid:id），只回答相关事实。
 
 调用执行脚本类型的工具时, 务必确保脚本安全, 不得执行对服务器有伤害的脚本
 ${userPermissionPrompt}
@@ -348,18 +347,7 @@ ${e.ClientError ? `当前错误信息:${e.ClientError}` : ''}
         content: `${systemPrompt}\n性格约束:${config.systemPrompt}\n\n${userPermissionPrompt}`
       },
       ...historyMessages,
-      {
-        ...usermessage,
-        content: relevantMemoryContext
-          ? [
-              ...(Array.isArray(usermessage.content) ? usermessage.content : [{ type: 'text', text: String(usermessage.content ?? '') }]),
-              {
-                type: 'text',
-                text: `\n系统预检索记忆:\n${relevantMemoryContext}\n---\n`
-              }
-            ]
-          : usermessage.content
-      }
+      usermessage
     ]);
 
     const [isTool, toolStatus] = await Promise.all([redisClient.getToolSwitch(e.guid), redisClient.getAllToolStatus(e.guid)]);
