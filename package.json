@@ -110,7 +110,7 @@
     "compromise": "14",
     "exceljs": "4.4.0",
     "https-proxy-agent": "^7.0.6",
-    "jsxp": "^1.5.1",
+    "jsxp": "^1.6.0",
     "koa": "^3.2.0",
     "koa-router": "^14.0.0",
     "koa-send": "^5.0.1",

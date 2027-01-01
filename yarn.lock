@@ -4759,10 +4759,10 @@ jsonfile@^4.0.0:
     object.assign "^4.1.4"
     object.values "^1.1.6"
 
-jsxp@^1.5.1:
-  version "1.5.1"
-  resolved "https://registry.npmjs.org/jsxp/-/jsxp-1.5.1.tgz#0716702259169224e63fe40911c2c26552728015"
-  integrity sha512-0FLzHrTvRJWBI/90icU75VtWSwElmezmJBnf8vqyqig4yeNNQhos2lPyzX9tBd7Ei7c1v4KSEY6oIelfnsGhgw==
+jsxp@^1.6.0:
+  version "1.6.0"
+  resolved "https://registry.npmjs.org/jsxp/-/jsxp-1.6.0.tgz#ffe531809d1973de135fd26eb6476dae87748b09"
+  integrity sha512-zj6oNA5J/h12gs/HBRxG47P88zSIWKoiSIhd09vWq/4z1RvIV2OO/VOyEDmJ0bEs/unb/9ZwbJSZnlxZQ3STRw==
   dependencies:
     "@types/react" "^19.2.14"
     "@types/react-dom" "^19.2.3"
@@ -4775,6 +4775,7 @@ jsxp@^1.5.1:
     puppeteer-core "^24.42.0"
     react "^19.2.5"
     react-dom "^19.2.5"
+    yallist "^5.0.0"
   optionalDependencies:
     "@pixel.js/shotium" "^0.15.0"
 
